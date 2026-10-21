@@ -1,0 +1,13 @@
+diff --git a/premake5.lua b/premake5.lua
+index 06c742d9d3..4fef3a33e6 100644
+--- a/premake5.lua
++++ b/premake5.lua
+@@ -20,7 +20,7 @@ function ffmpeg_common()
+       "/RTCsu",      -- '/O1' and '/RTCs' command-line options are incompatible
+     })
+   filter({"platforms:Windows", "configurations:Release"})
+-    linktimeoptimization("Off")
++    removeflags({"LinkTimeOptimization"})
+   filter("platforms:Windows")
+     includedirs({
+       ffmpeg_root .. "/compat/atomics/win32",

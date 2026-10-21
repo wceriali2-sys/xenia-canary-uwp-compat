@@ -108,6 +108,7 @@ class EmulatorWindow {
     CpuTimeScalarSetDouble,
     CpuTimeScalarReset,
     ClearGPUCache,
+    TraceGPUFrame,
     ToggleControllerVibration,
     ClearMemoryPageState,
     ReadbackResolve,

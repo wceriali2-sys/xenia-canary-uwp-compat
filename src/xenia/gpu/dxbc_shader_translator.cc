@@ -36,6 +36,10 @@ DEFINE_bool(dxbc_source_map, false,
             "for debugging.",
             "GPU");
 
+DEFINE_bool(rb2_particle_manual_depth, false,
+            "Experimental RB2 particle occlusion using the main scene depth texture.",
+            "D3D12");
+
 namespace xe {
 namespace gpu {
 using namespace ucode;
@@ -1150,6 +1154,58 @@ void DxbcShaderTranslator::CompleteShaderCode() {
     // - system_temp_memexport_address_.
     // - system_temps_memexport_data_.
     PopSystemTemp(xe::bit_count(uint32_t(memexport_eM_written)) + 2);
+  }
+
+  // Bindings in DxbcShader are shared by ALL modifications of a guest shader.
+  // Reserve this binding consistently even for variants not doing the test,
+  // including variants retranslated from the persistent pipeline cache.
+  if (cvars::rb2_particle_manual_depth && is_pixel_shader() &&
+      !edram_rov_used_ &&
+      current_shader().ucode_data_hash() == 0x2AAFFE32D9B7FC18ull) {
+    uint32_t binding_index =
+        FindOrAddTextureBinding(1, xenos::FetchOpDimension::k2D, false);
+    const TextureBinding& binding = texture_bindings_[binding_index];
+    if (GetDxbcShaderModification().pixel.rb2_particle_manual_depth) {
+      // Native IssueDraw restricts this to the observed 640x360 pass, 1x
+      // resolution and its 1280x720 D24 scene texture in tf1. Use an exact
+      // texel load rather than filtering depth across silhouette edges.
+      in_position_used_ |= 0b0111;
+      uint32_t coords = PushSystemTemp(0b1100);
+      uint32_t sample = PushSystemTemp();
+      a_.OpMul(dxbc::Dest::R(coords, 0b0011),
+               dxbc::Src::V1D(in_reg_ps_position_), dxbc::Src::LF(2.0f));
+      a_.OpFToU(dxbc::Dest::R(coords, 0b0011), dxbc::Src::R(coords));
+      dxbc::Src resource(dxbc::Src::LF(0.0f));
+      if (bindless_resources_used_) {
+        if (srv_index_bindless_textures_2d_ == kBindingIndexUnallocated) {
+          srv_index_bindless_textures_2d_ = srv_count_++;
+        }
+        if (cbuffer_index_descriptor_indices_ == kBindingIndexUnallocated) {
+          cbuffer_index_descriptor_indices_ = cbuffer_count_++;
+        }
+        uint32_t descriptor = binding.bindless_descriptor_index;
+        a_.OpMov(dxbc::Dest::R(sample, 0b1000),
+                 dxbc::Src::CB(cbuffer_index_descriptor_indices_,
+                               uint32_t(CbufferRegister::kDescriptorIndices),
+                               descriptor >> 2).Select(descriptor & 3));
+        resource = dxbc::Src::T(srv_index_bindless_textures_2d_,
+                                dxbc::Index(sample, 3));
+      } else {
+        resource = dxbc::Src::T(binding.bindful_srv_index,
+            uint32_t(SRVMainRegister::kBindfulTexturesStart) + binding_index);
+      }
+      a_.OpLd(dxbc::Dest::R(sample, 0b0001), dxbc::Src::R(coords),
+              0b1111, resource);
+      // Small D24 tolerance for rounding between the full and half-size pass.
+      a_.OpAdd(dxbc::Dest::R(sample, 0b0001),
+               dxbc::Src::R(sample, dxbc::Src::kXXXX),
+               dxbc::Src::LF(0.000002f));
+      a_.OpLT(dxbc::Dest::R(sample, 0b0001),
+              dxbc::Src::R(sample, dxbc::Src::kXXXX),
+              dxbc::Src::V1D(in_reg_ps_position_, dxbc::Src::kZZZZ));
+      a_.OpDiscard(true, dxbc::Src::R(sample, dxbc::Src::kXXXX));
+      PopSystemTemp(2);
+    }
   }
 
   // Write stage-specific epilogue.

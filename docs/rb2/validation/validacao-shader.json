@@ -1,0 +1,62 @@
+{
+  "shader_hash": "2AAFFE32D9B7FC18",
+  "tests": [
+    {
+      "variant": "bindless",
+      "bindless": true,
+      "option_enabled": true,
+      "modification": "421000000000003",
+      "used_texture_mask": 3,
+      "manual_depth_load_present": true,
+      "bytecode_sha256": "54619bc7ecc7c74642410db3ed82c0d33133791af7ee8b8b93299bbb8cad8a63",
+      "reflection": "reflection_inputs 4 resources 5 used_texture_mask 3\n2aaffe32d9b7fc18 textures 0 vertices",
+      "d3d12_warp_pipeline_validation": "PASS: Direct3D 12 WARP accepted PS bytecode, resource layout and VS linkage"
+    },
+    {
+      "variant": "bindful",
+      "bindless": false,
+      "option_enabled": true,
+      "modification": "421000000000003",
+      "used_texture_mask": 3,
+      "manual_depth_load_present": true,
+      "bytecode_sha256": "f97c1dd7afae31f9243310e3857884d7fdce235851c3f6a813b76e2d841e6106",
+      "reflection": "reflection_inputs 4 resources 6 used_texture_mask 3\n2aaffe32d9b7fc18 textures 0 vertices",
+      "d3d12_warp_pipeline_validation": "PASS: Direct3D 12 WARP accepted PS bytecode, resource layout and VS linkage"
+    },
+    {
+      "variant": "early-hint",
+      "bindless": true,
+      "option_enabled": true,
+      "modification": "421400000000003",
+      "used_texture_mask": 3,
+      "manual_depth_load_present": true,
+      "bytecode_sha256": "c124f7d6d51906d6b571aaa6df902e42e23ea19f0b2219c32284b40d5098d627",
+      "reflection": "reflection_inputs 4 resources 5 used_texture_mask 3\n2aaffe32d9b7fc18 textures 0 vertices",
+      "d3d12_warp_pipeline_validation": "PASS: Direct3D 12 WARP accepted PS bytecode, resource layout and VS linkage"
+    },
+    {
+      "variant": "reserved",
+      "bindless": true,
+      "option_enabled": true,
+      "modification": "21000000000003",
+      "used_texture_mask": 3,
+      "manual_depth_load_present": false,
+      "bytecode_sha256": "ed8134080dc3a1499c0bcaec34d20fbc744507584d3d4ce6f15eead0819e950f",
+      "reflection": "reflection_inputs 4 resources 5 used_texture_mask 3\n2aaffe32d9b7fc18 textures 0 vertices",
+      "d3d12_warp_pipeline_validation": "PASS: Direct3D 12 WARP accepted PS bytecode, resource layout and VS linkage"
+    },
+    {
+      "variant": "disabled",
+      "bindless": true,
+      "option_enabled": false,
+      "modification": "421000000000003",
+      "used_texture_mask": 1,
+      "manual_depth_load_present": false,
+      "bytecode_sha256": "ed8134080dc3a1499c0bcaec34d20fbc744507584d3d4ce6f15eead0819e950f",
+      "reflection": "reflection_inputs 4 resources 5 used_texture_mask 1\n2aaffe32d9b7fc18 textures 0 vertices",
+      "d3d12_warp_pipeline_validation": "PASS: Direct3D 12 WARP accepted PS bytecode, resource layout and VS linkage"
+    }
+  ],
+  "scope": "Offline translation/reflection and Direct3D 12 WARP pipeline creation on Windows; not an Xbox visual or performance test.",
+  "xbox_runtime_tested": false
+}

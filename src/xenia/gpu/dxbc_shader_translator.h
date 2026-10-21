@@ -185,6 +185,8 @@ class DxbcShaderTranslator : public ShaderTranslator {
       // Only RT0 is supported for now.
       xenos::BlendFactor rt0_blend_rgb_factor_for_premult : 5;
       xenos::BlendFactor rt0_blend_a_factor_for_premult : 5;
+      // Opt-in RB2 experiment; a distinct pipeline and shader cache key.
+      uint32_t rb2_particle_manual_depth : 1;
     } pixel;
 
     explicit Modification(uint64_t modification_value = 0)

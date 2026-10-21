@@ -10,6 +10,7 @@
 #include "xenia/gpu/trace_writer.h"
 
 #include <cstring>
+#include <system_error>
 
 #include "third_party/snappy/snappy-sinksource.h"
 #include "third_party/snappy/snappy.h"
@@ -33,16 +34,28 @@ TraceWriter::~TraceWriter() = default;
 bool TraceWriter::Open(const std::filesystem::path& path, uint32_t title_id) {
   Close();
 
-  auto canonical_path = std::filesystem::absolute(path);
+  std::error_code path_error;
+  auto canonical_path = std::filesystem::absolute(path, path_error);
+  if (path_error) {
+    XELOGE("GPU trace: invalid output path {}", xe::path_to_utf8(path));
+    return false;
+  }
   if (canonical_path.has_parent_path()) {
     auto base_path = canonical_path.parent_path();
-    std::filesystem::create_directories(base_path);
+    std::filesystem::create_directories(base_path, path_error);
+    if (path_error) {
+      XELOGE("GPU trace: could not create directory {}: {}",
+             xe::path_to_utf8(base_path), path_error.message());
+      return false;
+    }
   }
 
   file_ = xe::filesystem::OpenFile(canonical_path, "wb");
   if (!file_) {
+    XELOGE("GPU trace: could not open {}", xe::path_to_utf8(canonical_path));
     return false;
   }
+  XELOGI("GPU trace: writing {}", xe::path_to_utf8(canonical_path));
 
   // Write header first. Must be at the top of the file.
   TraceHeader header;

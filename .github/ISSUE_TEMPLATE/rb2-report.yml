@@ -1,0 +1,54 @@
+name: Raging Blast 2 test report
+description: Report Ki visibility, depth occlusion or a regression with this UWP build.
+title: "[RB2] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing. This experimental fork targets the recorded RB2 particle pass at internal scale 1x1.
+        Please distinguish a missing effect, through-geometry particles and a normal bloom halo.
+  - type: input
+    id: build
+    attributes:
+      label: Application version and source
+      placeholder: Xenia GPU Trace 1.1.7.4, downloaded from this repository's release
+    validations:
+      required: true
+  - type: dropdown
+    id: console
+    attributes:
+      label: Device
+      options:
+        - Xbox Series X
+        - Xbox Series S (not validated)
+        - Another Xbox (not validated)
+        - Windows PC (not validated)
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Title ID and module hash
+      placeholder: 4E4D0826 / 6FA562FD88CA8A6B
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant settings
+      description: Include both RB2 options and draw_resolution_scale_x/y. Do not paste credentials or account details.
+      render: toml
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: What happened and how to reproduce it
+      description: Character, transformation, stage, attack, camera angle and expected/observed behavior. Images or a short video are useful.
+    validations:
+      required: true
+  - type: textarea
+    id: activation
+    attributes:
+      label: Activation line or redacted graphics errors
+      description: Look for "RB2 experiment v4: manual particle depth applied". Redact paths/account details before attaching a full log.

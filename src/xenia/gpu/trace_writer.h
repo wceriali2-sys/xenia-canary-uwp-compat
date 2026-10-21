@@ -17,15 +17,10 @@
 #include "xenia/gpu/registers.h"
 #include "xenia/gpu/trace_protocol.h"
 
-// only enable trace writer in debug builds, measured hit from the trace
-// function calls (even if they just immediately return) is 0.40-0.60% cpu time
-// total. with inlining they just bloat the caller and negatively impact
-// register allocation for the caller
-#ifdef NDEBUG
-#define XE_ENABLE_TRACE_WRITER_INSTRUMENTATION 0
-#else
+// Diagnostic source variant: enable GPU trace instrumentation in release
+// builds too. Capture still requires a runtime trace request. Instrumentation
+// adds overhead even when capture is idle.
 #define XE_ENABLE_TRACE_WRITER_INSTRUMENTATION 1
-#endif
 
 namespace xe {
 namespace gpu {

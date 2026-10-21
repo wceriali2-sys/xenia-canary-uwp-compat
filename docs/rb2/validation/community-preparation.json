@@ -1,0 +1,12 @@
+{
+  "preparation_script_completed": true,
+  "dependency_mode": "Previously initialized pinned root dependencies reused through local filesystem links; no fresh dependency clone in this check.",
+  "cppwinrt_nuget_sha512_verified": true,
+  "sdk": "10.0.22621.0",
+  "toolset": "v145",
+  "cppwinrt_projection_generated": true,
+  "zlib_configuration_generated": true,
+  "premake_projects_generated": true,
+  "msbuild_solution_validation_passed": true,
+  "full_clean_build_performed": false
+}

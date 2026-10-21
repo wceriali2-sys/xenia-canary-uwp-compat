@@ -1,73 +1,113 @@
 <p align="center">
-    <a href="https://github.com/xenia-canary/xenia-canary/tree/canary_experimental/assets/icon">
-        <img height="256px" src="https://raw.githubusercontent.com/xenia-canary/xenia/master/assets/icon/256.png" />
-    </a>
+  <img src="docs/rb2/images/banner.svg" alt="Xenia UWP community fork — Raging Blast 2 Ki effects" width="100%">
 </p>
 
-Xenia Canary UWP is an unofficial fork of Xenia Canary to support UWP and the Xbox platforms. It is not associated with the Xenia developers.
+<p align="center">
+  <strong>Experimental Ki particle visibility and depth occlusion for Xbox Series X.</strong><br>
+  <a href="https://github.com/mateusmol-bruh/xenia-canary-uwp-rb2/releases/tag/rb2-v1.1.7.4">Download v1.1.7.4</a> ·
+  <a href="docs/rb2/INSTALL.md">Installation</a> ·
+  <a href="docs/rb2/BUILDING.md">Build from source</a> ·
+  <a href="README.pt-BR.md">Português</a>
+</p>
 
-<h1>Original Readme</h1>
+## What this fork does
 
-Xenia Canary is an experimental fork of the Xenia emulator. For more information, see the
-[Xenia Canary wiki](https://github.com/xenia-canary/xenia-canary/wiki).
+This community fork of [danprice142/xenia-canary-uwp](https://github.com/danprice142/xenia-canary-uwp) adds a targeted workaround for missing Ki effects in **Dragon Ball: Raging Blast 2**. An initial depth bypass restored the particles but allowed them to appear through characters and scenery. The current **profile C** compares particle depth against the main scene depth texture to recover occlusion.
 
-Come Join the Xbox Emulation Hub Discord server for help, support and general dissusion: https://discord.gg/WCmxvvxHqu
-For developer chat join `#dev` but stay on topic. Lurking is not only fine, but encouraged!
-Please check the [FAQ](https://github.com/xenia-canary/xenia-canary/wiki/FAQ) page before asking questions.
-We've got jobs/lives/etc, so don't expect instant answers.
+**Profile C was activated on an Xbox Series X, and the tester reported that the occlusion problem appeared corrected.** This is a focused experimental workaround, with limited gameplay coverage. It is not an official Xenia release or a `.patch.toml` game-memory patch.
 
-Discussing illegal activities will get you banned.
+| Item | Validated configuration |
+| --- | --- |
+| Application | **Xenia GPU Trace 1.1.7.4**, UWP x64 |
+| Console | Xbox Series X, Developer Mode |
+| Game Title ID | `4E4D0826` |
+| Executable module hash | `6FA562FD88CA8A6B` |
+| Internal rendering scale | **1×1** |
+| Fix | `rb2_particle_manual_depth = true` |
+| Plain depth bypass | `rb2_particle_depth_bypass = false` |
 
-## Status
+## Evidence and screenshots
 
-Buildbot | Status | Releases
--------- | ------ | --------
-Windows | [![CI](https://github.com/xenia-canary/xenia-canary/actions/workflows/Windows_build.yml/badge.svg?branch=canary_experimental)](https://github.com/xenia-canary/xenia-canary/actions/workflows/Windows_build.yml) [![Codacy Badge](https://app.codacy.com/project/badge/Grade/cd506034fd8148309a45034925648499)](https://app.codacy.com/gh/xenia-canary/xenia-canary/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade) | [Latest](https://github.com/xenia-canary/xenia-canary-releases/releases/latest) ◦ [All](https://github.com/xenia-canary/xenia-canary-releases/releases) ◦ [Old](https://github.com/xenia-canary/xenia-canary/releases)
-Linux | [![CI](https://github.com/xenia-canary/xenia-canary/actions/workflows/Linux_build.yml/badge.svg?branch=canary_experimental)](https://github.com/xenia-canary/xenia-canary/actions/workflows/Linux_build.yml)
-Netplay Build | | [Latest](https://github.com/AdrianCassar/xenia-canary/releases/latest)
+These real images were extracted from the tester's GPU captures. They document the **earlier A/B investigation**, at different captured instants. They are **not screenshots of profile C**.
 
-## Quickstart
+<table>
+  <tr>
+    <th>A — original depth path</th>
+    <th>B — depth bypass, diagnostic only</th>
+  </tr>
+  <tr>
+    <td><img src="docs/rb2/images/baseline-no-aura.png" alt="Profile A capture: charging pose without the volumetric aura" width="640"></td>
+    <td><img src="docs/rb2/images/bypass-restored-aura.png" alt="Profile B capture: bright restored aura, before manual depth occlusion" width="640"></td>
+  </tr>
+  <tr>
+    <td>The volumetric aura is missing.</td>
+    <td>The aura returns, but depth occlusion is bypassed.</td>
+  </tr>
+</table>
 
-See the [Quickstart](https://github.com/xenia-canary/xenia-canary/wiki/Quickstart) page.
+For C, the subsequent Xbox log records:
 
-## FAQ
+```text
+RB2 experiment v4: manual particle depth applied (tf1 17D70000, 1280x720)
+```
 
-See the [frequently asked questions](https://github.com/xenia-canary/xenia-canary/wiki/FAQ) page.
+The tester then reported apparent occlusion correction. No C screenshot has been supplied yet. See [validation and limitations](docs/rb2/VALIDATION.md) for the distinction between log evidence, local shader checks and visual feedback.
 
-## Game Compatibility
+## Install and enable
 
-See the [Game compatibility list](https://github.com/xenia-canary/game-compatibility/issues)
-for currently tracked games, and feel free to contribute your own updates,
-screenshots, and information there following the [existing conventions](https://github.com/xenia-canary/game-compatibility/blob/canary/README.md).
+1. Download **`RB2-UWP-1.1.7.4-community.zip`** from [Releases](https://github.com/mateusmol-bruh/xenia-canary-uwp-rb2/releases/tag/rb2-v1.1.7.4).
+2. Close Xenia GPU Trace. Install or update the included `.appxbundle` using Xbox Device Portal. The ZIP contains the public certificate and VCLibs dependency if required.
+3. Back up the application's current configuration. With the application closed, merge the following settings into **Xenia GPU Trace's** `LocalState/xenia-canary.config.toml`:
 
-## Building
+```toml
+[D3D12]
+rb2_particle_manual_depth = true
+rb2_particle_depth_bypass = false
 
-See [building.md](docs/building.md) for setup and information about the
-`xb` script. When writing code, check the [style guide](docs/style_guide.md)
-and be sure to run clang-format!
+[GPU]
+draw_resolution_scale_x = 1
+draw_resolution_scale_y = 1
+```
 
-## Contributors Wanted!
+**Edit existing sections instead of adding duplicate TOML sections.** Full profiles are in [`configs/rb2`](configs/rb2); back up personal settings before replacing the entire configuration.
 
-Have some spare time, know advanced C++, and want to write an emulator?
-Contribute! There's a ton of work that needs to be done, a lot of which
-is wide open greenfield fun.
+The application keeps the identity `XeniaUWP.GPUTrace`, separate from the original Xenia package. Existing diagnostic installations can be updated without uninstalling. See the [installation and rollback guide](docs/rb2/INSTALL.md).
 
-**For general rules and guidelines please see [CONTRIBUTING.md](.github/CONTRIBUTING.md).**
+## Compatibility and scope
 
-Fixes and optimizations are always welcome (please!), but in addition to
-that there are some major work areas still untouched:
+- **The TOML alone does not implement the fix in stock Xenia Canary.** The required native shader translation and draw-state changes are in this fork.
+- The current experiment targets one identified particle shader and its observed half-resolution render pass. Other passes may be unaffected.
+- Windows desktop builds, Vulkan, other Xbox models, different executables and higher internal rendering scales have not been validated for this fix.
+- The aura surrounds a character, so particles in front of the body may correctly remain visible. Bloom can also leave a halo near edges.
+- The captured snapshots did not isolate an active Kamehameha beam. Beam-specific coverage still needs a well-timed visual report.
 
-* Help work through [missing functionality/bugs in games](https://github.com/xenia-canary/xenia-canary/labels/compat)
-* Reduce the size of Xenia's [huge log files](https://github.com/xenia-canary/xenia-canary/issues/1526)
-* Skilled with Linux? A strong contributor is needed to [help with porting](https://github.com/xenia-canary/xenia-canary/labels/platform-linux)
+## Development
 
-See more projects [good for contributors](https://github.com/xenia-canary/xenia-canary/labels/good%20first%20issue). It's a good idea to ask on Discord and check the issues page before beginning work on
-something.
+The complete emulator sources and pinned submodule references are retained. The published binary was built from upstream commit `f9ed10f332e7d56c2f3bd16e591b93164428366e` plus the functional changes in this branch. Community documentation and portable build preparation were added afterward; the release manifest records source-file hashes and binary provenance.
 
-## Disclaimer
+```powershell
+git clone --branch rb2-ki-occlusion https://github.com/mateusmol-bruh/xenia-canary-uwp-rb2.git
+cd xenia-canary-uwp-rb2
+python tools/rb2/prepare_uwp.py
+python tools/rb2/build_uwp.py
+```
 
-The goal of this project is to experiment, research, and educate on the topic
-of emulation of modern devices and operating systems. **It is not for enabling
-illegal activity**. All information is obtained via reverse engineering of
-legally purchased devices and games and information made public on the internet
-(you'd be surprised what's indexed on Google...).
+Windows, Visual Studio with C++/UWP tools, Windows SDK **10.0.22621.0**, Python, Git and CMake/Ninja are required. The preparation script restores pinned dependencies, generates the UWP solution and applies the documented build compatibility adjustments. Builds are **unsigned by default**; developers provide their own signing certificate.
+
+Read [BUILDING.md](docs/rb2/BUILDING.md) before compiling and [TECHNICAL.md](docs/rb2/TECHNICAL.md) before changing the workaround. The source is prepared for development; a full clean rebuild using the new community wrapper has not yet been performed. The downloadable binary is the already tested build.
+
+## Report results
+
+Open an [issue](https://github.com/mateusmol-bruh/xenia-canary-uwp-rb2/issues) with your console, application version, executable hash, render scale, character/stage/attack and a screenshot or short video. Include the activation line from `xenia.log`; redact account and filesystem details before attaching a full log.
+
+If C regresses, close the application and use [`bypass-fallback.toml`](configs/rb2/bypass-fallback.toml). That restores the earlier B behavior, including its known through-geometry limitation. Both options can be set to `false` to disable the workaround.
+
+## Credits and license
+
+- [Xenia Project](https://github.com/xenia-project/xenia) and [Xenia Canary](https://github.com/xenia-canary/xenia-canary): emulator and graphics translation infrastructure.
+- [danprice142/xenia-canary-uwp](https://github.com/danprice142/xenia-canary-uwp): UWP fork and Blades UI base.
+- **mateusmol-bruh**: Xbox Series X testing, GPU captures, feedback and community publication; the targeted modifications were developed with Codex assistance.
+
+The emulator retains its [BSD 3-Clause license](LICENSE). Dependencies retain their respective licenses. The game screenshots illustrate compatibility testing; game artwork belongs to its respective rights holders and is not licensed as emulator source code. See [third-party notices](docs/rb2/THIRD-PARTY.md) and the preserved [upstream README](docs/upstream/README.md).
+
+This fork is not affiliated with or endorsed by Microsoft, the Xenia maintainers or the game's rights holders. No game executable, game archive or GPU trace is distributed here.

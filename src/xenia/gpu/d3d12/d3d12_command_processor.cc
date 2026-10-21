@@ -42,7 +42,12 @@ DEFINE_bool(d3d12_clear_memory_page_state, true,
             "for 'Team Ninja' Games to fix missing character models)",
             "D3D12");
 
+DEFINE_bool(rb2_particle_depth_bypass, false,
+            "Experimental Raging Blast 2 half-resolution particle depth bypass.",
+            "D3D12");
+
 DECLARE_bool(clear_memory_page_state);
+DECLARE_bool(rb2_particle_manual_depth);
 
 namespace xe {
 namespace gpu {
@@ -2601,6 +2606,42 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   reg::RB_DEPTHCONTROL normalized_depth_control =
       draw_util::GetNormalizedDepthControl(regs);
 
+  // Both experiments replace only the broken half-resolution particle DSV.
+  // Manual depth keeps occlusion using the full-resolution scene resolve.
+  bool rb2_manual_depth = false;
+  if ((cvars::rb2_particle_depth_bypass || cvars::rb2_particle_manual_depth) &&
+      kernel_state_->title_id() == 0x4E4D0826 &&
+      render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets &&
+      pixel_shader && pixel_shader->ucode_data_hash() == 0x2AAFFE32D9B7FC18ull &&
+      regs.Get<reg::RB_SURFACE_INFO>().surface_pitch == 640 &&
+      regs.Get<reg::RB_COLOR_INFO>().color_base == 720 &&
+      regs.Get<reg::RB_DEPTH_INFO>().depth_base == 1800 &&
+      normalized_depth_control.z_enable && !normalized_depth_control.z_write_enable &&
+      !normalized_depth_control.stencil_enable &&
+      normalized_depth_control.zfunc == xenos::CompareFunction::kLessEqual) {
+    auto depth_fetch = regs.GetTextureFetch(1);
+    rb2_manual_depth = cvars::rb2_particle_manual_depth &&
+        texture_cache_->draw_resolution_scale_x() == 1 &&
+        texture_cache_->draw_resolution_scale_y() == 1 &&
+        depth_fetch.type == xenos::FetchConstantType::kTexture &&
+        depth_fetch.format == xenos::TextureFormat::k_24_8 &&
+        depth_fetch.base_address == 0x17D70 &&
+        depth_fetch.size_2d.width == 1279 &&
+        depth_fetch.size_2d.height == 719;
+    if (rb2_manual_depth || cvars::rb2_particle_depth_bypass) {
+      normalized_depth_control.z_enable = 0;
+      static bool manual_reported = false;
+      static bool bypass_reported = false;
+      if (rb2_manual_depth && !manual_reported) {
+        XELOGI("RB2 experiment v4: manual particle depth applied (tf1 17D70000, 1280x720)");
+        manual_reported = true;
+      } else if (!rb2_manual_depth && !bypass_reported) {
+        XELOGI("RB2 experiment: particle depth bypass applied (PS 2AAFFE32D9B7FC18, 640x360 target)");
+        bypass_reported = true;
+      }
+    }
+  }
+
   // Shader modifications.
   uint32_t ps_param_gen_pos = UINT32_MAX;
   uint32_t interpolator_mask =
@@ -2618,6 +2659,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
                          *pixel_shader, interpolator_mask, ps_param_gen_pos,
                          normalized_depth_control)
                    : DxbcShaderTranslator::Modification(0);
+  pixel_shader_modification.pixel.rb2_particle_manual_depth = rb2_manual_depth;
 
   // Set up the render targets - this may perform dispatches and draws.
   uint32_t normalized_color_mask =

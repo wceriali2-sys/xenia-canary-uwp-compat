@@ -1,0 +1,32 @@
+[
+  {
+    "trace": "4E4D0826_10762.xtr",
+    "sha256": "5d4c0ce783cdc432c3258943b74a266b52a1cfcbc3aa0b74cbd0e4383806b34b",
+    "particle_draws": 79,
+    "compatible_draws": 79
+  },
+  {
+    "trace": "4E4D0826_12188.xtr",
+    "sha256": "8fc0a8b0712e9e3190aac30ecea1657c897f095812d83acc56b7c498c3630e66",
+    "particle_draws": 64,
+    "compatible_draws": 64
+  },
+  {
+    "trace": "4E4D0826_16340.xtr",
+    "sha256": "78889b913bb1ff7e7e9eaf3dd519c171161a4102f673352bb2d598be71e2d240",
+    "particle_draws": 45,
+    "compatible_draws": 45
+  },
+  {
+    "trace": "4E4D0826_20228.xtr",
+    "sha256": "d069b277abeff05c0b753a6f120cd3423da0833962241b4d9c1ab10af7796ea5",
+    "particle_draws": 78,
+    "compatible_draws": 78
+  },
+  {
+    "trace": "4E4D0826_21500.xtr",
+    "sha256": "605d86f5b4e17874dfca97f87b592d99d4d08bb8ebd0023f84b94839a51e5086",
+    "particle_draws": 46,
+    "compatible_draws": 46
+  }
+]

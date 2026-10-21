@@ -1426,7 +1426,8 @@ constexpr int kSelectGuideComboMask =
     X_INPUT_GAMEPAD_A | X_INPUT_GAMEPAD_B | X_INPUT_GAMEPAD_X |
     X_INPUT_GAMEPAD_Y | X_INPUT_GAMEPAD_RIGHT_SHOULDER |
     X_INPUT_GAMEPAD_LEFT_SHOULDER | X_INPUT_GAMEPAD_DPAD_UP |
-    X_INPUT_GAMEPAD_DPAD_DOWN | X_INPUT_GAMEPAD_DPAD_RIGHT;
+    X_INPUT_GAMEPAD_DPAD_DOWN | X_INPUT_GAMEPAD_DPAD_RIGHT |
+    X_INPUT_GAMEPAD_DPAD_LEFT;
 
 const std::map<int, EmulatorWindow::ControllerHotKey> controller_hotkey_map = {
     // Must use the Guide Button for all pass through hotkeys
@@ -1457,6 +1458,11 @@ const std::map<int, EmulatorWindow::ControllerHotKey> controller_hotkey_map = {
      EmulatorWindow::ControllerHotKey(
          EmulatorWindow::ButtonFunctions::ToggleControllerVibration,
          "Left Shoulder + Guide = Toggle Controller Vibration", true)},
+
+    {X_INPUT_GAMEPAD_DPAD_LEFT | X_INPUT_GAMEPAD_GUIDE,
+     EmulatorWindow::ControllerHotKey(
+         EmulatorWindow::ButtonFunctions::TraceGPUFrame,
+         "Back + LB = Capture one GPU frame after 3 seconds", true)},
 
     // CPU Time Scalar with no rumble feedback
     {X_INPUT_GAMEPAD_DPAD_DOWN | X_INPUT_GAMEPAD_GUIDE,
@@ -1497,14 +1503,24 @@ const std::map<int, EmulatorWindow::ControllerHotKey> controller_hotkey_map = {
 EmulatorWindow::ControllerHotKey EmulatorWindow::ProcessControllerHotkey(
     int buttons) {
 #if XE_PLATFORM_WINRT
-  // Just crashes and gets in the way of WinRT's frontend
-  return {};
+  // Keep desktop frontend hotkeys disabled on UWP; allow only GPU capture.
+  const int uwp_trace_combo = X_INPUT_GAMEPAD_BACK | X_INPUT_GAMEPAD_LEFT_SHOULDER;
+  if (!cvars::controller_hotkeys ||
+      (buttons & uwp_trace_combo) != uwp_trace_combo) {
+    return {};
+  }
 #endif
 
   // Default return value
   EmulatorWindow::ControllerHotKey Unknown_hotkey = {};
 
   if (buttons == 0) return Unknown_hotkey;
+
+  // Allow charging/attack buttons to remain held during the diagnostic capture.
+  const int trace_combo = X_INPUT_GAMEPAD_BACK | X_INPUT_GAMEPAD_LEFT_SHOULDER;
+  if (cvars::controller_hotkeys && (buttons & trace_combo) == trace_combo) {
+    buttons = X_INPUT_GAMEPAD_GUIDE | X_INPUT_GAMEPAD_DPAD_LEFT;
+  }
 
   if (cvars::controller_hotkeys &&
       (buttons & X_INPUT_GAMEPAD_BACK) &&
@@ -1587,6 +1603,17 @@ EmulatorWindow::ControllerHotKey EmulatorWindow::ProcessControllerHotkey(
       // Extra Sleep
       xe::threading::Sleep(delay);
       break;
+    case ButtonFunctions::TraceGPUFrame:
+      XELOGI("GPU trace: armed; capture in 3 seconds (Back + LB)");
+      xe::threading::Sleep(std::chrono::milliseconds(3000));
+      app_context().CallInUIThread([this]() {
+        if (emulator_->is_title_open()) {
+          XELOGI("GPU trace: frame requested from controller");
+          GpuTraceFrame();
+        }
+      });
+      xe::threading::Sleep(std::chrono::milliseconds(500));
+      break;
     case ButtonFunctions::ToggleControllerVibration:
       ToggleControllerVibration();
 
@@ -1665,7 +1692,11 @@ void EmulatorWindow::VibrateController(xe::hid::InputSystem* input_sys,
 }
 
 void EmulatorWindow::GamepadHotKeys() {
+  XELOGI("GPU trace: controller listener v2 started (Back + LB, 3-second delay)");
+  XELOGI("GPU trace: v4 manual RB2 particle depth experiment available; trace offsets fixed");
   X_INPUT_STATE state;
+  bool trace_combo_held[XUserMaxUserCount] = {};
+  bool controller_seen = false;
 
   const std::chrono::milliseconds thread_delay(75);
 
@@ -1673,17 +1704,29 @@ void EmulatorWindow::GamepadHotKeys() {
 
   if (input_sys) {
     while (true) {
-      auto input_lock = input_sys->lock();
-
       for (uint32_t user_index = 0; user_index < XUserMaxUserCount;
            ++user_index) {
-        X_RESULT result = input_sys->GetState(user_index, 0, &state);
-
-        // Release the lock before processing the hotkey
-        input_lock.mutex()->unlock();
+        X_RESULT result;
+        {
+          auto input_lock = input_sys->lock();
+          result = input_sys->GetState(user_index, xe::hid::InputType::Controller, &state);
+        }
 
         // Check if the controller is connected
         if (result == X_ERROR_SUCCESS) {
+          if (!controller_seen) {
+            XELOGI("GPU trace: controller detected in slot {}", user_index);
+            controller_seen = true;
+          }
+#if XE_PLATFORM_WINRT
+          const int capture_buttons =
+              X_INPUT_GAMEPAD_BACK | X_INPUT_GAMEPAD_LEFT_SHOULDER;
+          const bool capture_down =
+              (state.gamepad.buttons & capture_buttons) == capture_buttons;
+          const bool capture_pressed = capture_down && !trace_combo_held[user_index];
+          trace_combo_held[user_index] = capture_down;
+          if (!capture_pressed) continue;
+#endif
           if (ProcessControllerHotkey(state.gamepad.buttons).rumble) {
             // Enable Vibration
             VibrateController(input_sys, user_index, true);

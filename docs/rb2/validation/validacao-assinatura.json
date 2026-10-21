@@ -1,0 +1,8 @@
+{
+  "not_after": "2027-10-19T21:53:48.0000000-03:00",
+  "signer_thumbprint": "E6AF9E93AC4A3A6B74C6073007F8E49EFA853E81",
+  "self_signed": true,
+  "signature_math_valid": true,
+  "signer_subject": "CN=XeniaUWPTrace",
+  "trust_chain_validation_performed": false
+}

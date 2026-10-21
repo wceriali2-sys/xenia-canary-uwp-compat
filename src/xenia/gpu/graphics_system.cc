@@ -16,6 +16,7 @@
 #include "xenia/base/profiling.h"
 #include "xenia/base/threading.h"
 #include "xenia/config.h"
+#include "xenia/emulator.h"
 #include "xenia/gpu/command_processor.h"
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/kernel/kernel_state.h"
@@ -387,7 +388,11 @@ void GraphicsSystem::InitializeShaderStorage(
 }
 
 void GraphicsSystem::RequestFrameTrace() {
-  command_processor_->RequestFrameTrace(cvars::trace_gpu_prefix);
+  std::filesystem::path trace_path(cvars::trace_gpu_prefix);
+  if (trace_path.is_relative()) {
+    trace_path = kernel_state_->emulator()->storage_root() / trace_path;
+  }
+  command_processor_->RequestFrameTrace(trace_path);
 }
 
 void GraphicsSystem::BeginTracing() {

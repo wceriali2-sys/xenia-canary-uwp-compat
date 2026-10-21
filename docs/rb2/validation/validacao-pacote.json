@@ -1,0 +1,30 @@
+{
+  "bundle": "xenia-canary-uwp_1.1.7.4_x64.appxbundle",
+  "sha256": "11c90110fe19c8fa895a2e9dcb1a03af0d9c651138b36fe4a6671c7a64dcfcf6",
+  "identity": {
+    "Name": "XeniaUWP.GPUTrace",
+    "Publisher": "CN=XeniaUWPTrace",
+    "Version": "1.1.7.4"
+  },
+  "app_identity": {
+    "Name": "XeniaUWP.GPUTrace",
+    "Publisher": "CN=XeniaUWPTrace",
+    "Version": "1.1.7.4",
+    "ProcessorArchitecture": "x64"
+  },
+  "bundle_blocks_verified": 1,
+  "app_blocks_verified": 333,
+  "exe_sha256": "d61e6f3ac71a200026dbedb4103eae9de8516384d729f95e08d6404e08258266",
+  "exe_size": 11154432,
+  "x64_pe_verified": true,
+  "diagnostic_markers_present": true,
+  "dependencies": [
+    {
+      "Name": "Microsoft.VCLibs.140.00",
+      "MinVersion": "14.0.33519.0",
+      "Publisher": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+    }
+  ],
+  "xbox_runtime_tested": false,
+  "v4_manual_depth_code_markers_present": true
+}

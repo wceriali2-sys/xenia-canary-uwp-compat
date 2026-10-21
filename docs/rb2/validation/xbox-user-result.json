@@ -1,0 +1,29 @@
+{
+  "source_log": "xenia (6).log",
+  "sha256": "88ff7a3151e1f67b38728337f08648c6056a3c0b021a5a82956d9b1d98fed611",
+  "title_id": "4E4D0826",
+  "module_hash": "6FA562FD88CA8A6B",
+  "manual_depth_enabled": true,
+  "old_depth_bypass_enabled": false,
+  "resolution_scale": [
+    1,
+    1
+  ],
+  "evidence": {
+    "manual_depth_applied": [
+      {
+        "line": 3678,
+        "text": "i> 01000010 RB2 experiment v4: manual particle depth applied (tf1 17D70000, 1280x720)"
+      }
+    ],
+    "old_bypass_applied": [],
+    "graphics_failures": []
+  },
+  "user_visual_feedback": "User reports apparent occlusion correction on Xbox Series X.",
+  "conclusion": "Manual depth activated on Xbox; user reports apparent occlusion correction in the tested session.",
+  "limits": [
+    "No new images or XTR provided in this turn.",
+    "No proof of complete game-wide coverage or exact Xbox 360 rendering fidelity.",
+    "Graphics debug layer disabled; absence of matching log errors is not exhaustive GPU validation."
+  ]
+}
