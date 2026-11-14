@@ -187,6 +187,8 @@ class DxbcShaderTranslator : public ShaderTranslator {
       xenos::BlendFactor rt0_blend_a_factor_for_premult : 5;
       // Opt-in RB2 experiment; a distinct pipeline and shader cache key.
       uint32_t rb2_particle_manual_depth : 1;
+      // 0: off; 1/2: tf0 at 1x/2x; 3/4: tf1 at 1x/2x.
+      uint32_t depth_copy_direct_load : 3;
     } pixel;
 
     explicit Modification(uint64_t modification_value = 0)

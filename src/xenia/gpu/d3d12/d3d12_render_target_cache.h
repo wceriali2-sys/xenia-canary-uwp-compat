@@ -93,6 +93,10 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
   void InitializeTraceCompleteDownloads();
   void RestoreEdramSnapshot(const void* snapshot);
 
+  // Separate, disposable color output for experimental depth-only exports.
+  bool PrepareDepthExportColorAttachment();
+  void BindDepthExportColorAttachment();
+
   // For host render targets.
 
   bool gamma_render_target_as_srgb() const {
@@ -295,6 +299,9 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
     }
 
    private:
+    friend class D3D12RenderTargetCache;
+    Microsoft::WRL::ComPtr<ID3D12Resource> depth_export_color_;
+    ui::d3d12::D3D12CpuDescriptorPool::Descriptor depth_export_color_view_;
     Microsoft::WRL::ComPtr<ID3D12Resource> resource_;
     ui::d3d12::D3D12CpuDescriptorPool::Descriptor descriptor_draw_;
     ui::d3d12::D3D12CpuDescriptorPool::Descriptor descriptor_draw_srgb_;

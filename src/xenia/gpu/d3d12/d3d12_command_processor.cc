@@ -48,10 +48,19 @@ DEFINE_bool(rb2_particle_depth_bypass, false,
 
 DECLARE_bool(clear_memory_page_state);
 DECLARE_bool(rb2_particle_manual_depth);
+DECLARE_bool(d3d12_depth_copy_direct_load);
+DECLARE_bool(d3d12_depth_copy_probe_midpoint);
+DECLARE_bool(d3d12_depth_copy_checkpoints);
+DECLARE_bool(d3d12_depth_export_color_attachment);
+DECLARE_int32(d3d12_depth_native_probe);
+DECLARE_bool(d3d12_depth_export_omit_coverage);
 
 namespace xe {
 namespace gpu {
 namespace d3d12 {
+
+// Last draw on this GPU thread; resolves consume the same diagnostic mode.
+thread_local uint32_t depth_native_probe_current_mode = 0;
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -2642,6 +2651,87 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
     }
   }
 
+  // No Title ID or guest-address checks: select only the three canonical
+  // copy microcodes inspected in the RB2 and Battle of Z captures. Further
+  // shader families need validation before inclusion, rather than a global
+  // override of arbitrary shaders writing depth.
+  uint32_t depth_copy_direct_load = 0;
+  if (cvars::d3d12_depth_copy_direct_load && pixel_shader &&
+      pixel_shader->writes_depth() && !pixel_shader->kills_pixels() &&
+      !pixel_shader->memexport_eM_written() &&
+      render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets &&
+      texture_cache_->draw_resolution_scale_x() == 1 &&
+      texture_cache_->draw_resolution_scale_y() == 1 &&
+      normalized_depth_control.z_enable && normalized_depth_control.z_write_enable &&
+      normalized_depth_control.zfunc == xenos::CompareFunction::kAlways &&
+      !normalized_depth_control.stencil_enable &&
+      regs.Get<reg::RB_DEPTH_INFO>().depth_format == xenos::DepthRenderTargetFormat::kD24S8 &&
+      !draw_util::DoesCoverageDependOnAlpha(regs.Get<reg::RB_COLORCONTROL>())) {
+    uint64_t hash = pixel_shader->ucode_data_hash();
+    uint32_t slot = UINT32_MAX;
+    uint32_t expected_ratio = 1;
+    if (hash == 0x2C8702E80FB61745ull) {
+      slot = 0;  // Direct D24 copy.
+    } else if (hash == 0x7547A62386346CD9ull) {
+      slot = 0; expected_ratio = 2;  // Farthest of four depth samples.
+    } else if (hash == 0x20DC335BE694D555ull) {
+      slot = 1; expected_ratio = 2;  // Color plus half-resolution depth copy.
+    }
+    if (slot != UINT32_MAX) {
+      auto fetch = regs.GetTextureFetch(slot);
+      uint32_t pitch = regs.Get<reg::RB_SURFACE_INFO>().surface_pitch;
+      float xscale = regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_XSCALE);
+      float yscale = regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_YSCALE);
+      auto vte = regs.Get<reg::PA_CL_VTE_CNTL>();
+      if (fetch.type == xenos::FetchConstantType::kTexture &&
+          fetch.format == xenos::TextureFormat::k_24_8 && !fetch.stacked &&
+          fetch.size_2d.width + 1 == pitch * expected_ratio &&
+          yscale < 0.0f && yscale >= -4096.0f &&
+          fetch.size_2d.height + 1 == uint32_t(-yscale * 2.0f) * expected_ratio &&
+          xscale * 2.0f == float(pitch) && yscale < 0.0f &&
+          regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_XOFFSET) == xscale &&
+          regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_YOFFSET) == -yscale &&
+          regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_ZSCALE) == 1.0f &&
+          regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_ZOFFSET) == 0.0f &&
+          (vte.value & 0x3F) == 0x3F &&
+          (regs.Get<reg::PA_SC_WINDOW_OFFSET>().value & 0x7FFF7FFF) == 0 &&
+          fetch.exp_adjust == 0 && (fetch.swizzle & 7) == 0) {
+        depth_copy_direct_load = cvars::d3d12_depth_copy_probe_midpoint
+                                     ? 5
+                                     : 1 + slot * 2 + (expected_ratio - 1);
+        if (depth_copy_direct_load == 5) {
+          static uint32_t reported_probe_slots = 0;
+          uint32_t probe_slot = slot * 2 + (expected_ratio - 1);
+          if (!(reported_probe_slots & (1u << probe_slot))) {
+            XELOGI("Depth copy probe v6: constant 0.5 depth selected (PS {:016X})", hash);
+            reported_probe_slots |= 1u << probe_slot;
+          }
+        }
+        static uint32_t reported_modes = 0;
+        if (depth_copy_direct_load != 5 &&
+            !(reported_modes & (1u << depth_copy_direct_load))) {
+          XELOGI("Depth copy experiment v5: direct D24 load applied (PS {:016X}, tf{}, {}x source)",
+                 hash, slot, expected_ratio);
+          reported_modes |= 1u << depth_copy_direct_load;
+        }
+      }
+    }
+  }
+
+  // v11 candidate: omit a redundant all-samples coverage export only on
+  // RTV shaders which export depth, with guest alpha-to-mask disabled.
+  // Keep all guest depth calculations, alpha testing and depth tests intact.
+  bool omit_depth_coverage = cvars::d3d12_depth_export_omit_coverage &&
+      cvars::d3d12_depth_native_probe == 0 && pixel_shader &&
+      pixel_shader->writes_depth() && pixel_shader->writes_color_target(0) &&
+      render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets &&
+      normalized_depth_control.z_enable && normalized_depth_control.z_write_enable &&
+      !regs.Get<reg::RB_COLORCONTROL>().alpha_to_mask_enable;
+  if (omit_depth_coverage && depth_copy_direct_load == 5) {
+    // Separate key from the retained v10 diagnostic variants.
+    depth_copy_direct_load = 6;
+  }
+
   // Shader modifications.
   uint32_t ps_param_gen_pos = UINT32_MAX;
   uint32_t interpolator_mask =
@@ -2660,6 +2750,33 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
                          normalized_depth_control)
                    : DxbcShaderTranslator::Modification(0);
   pixel_shader_modification.pixel.rb2_particle_manual_depth = rb2_manual_depth;
+  pixel_shader_modification.pixel.depth_copy_direct_load = depth_copy_direct_load;
+  depth_native_probe_current_mode = 0;
+  if (depth_copy_direct_load == 5 && pixel_shader &&
+      (pixel_shader->ucode_data_hash() == 0x2C8702E80FB61745ull ||
+       pixel_shader->ucode_data_hash() == 0x7547A62386346CD9ull) &&
+      cvars::d3d12_depth_native_probe > 0 &&
+      cvars::d3d12_depth_native_probe <= 6) {
+    depth_native_probe_current_mode = cvars::d3d12_depth_native_probe == 1
+        ? uint32_t(frame_current_ % 5) + 1
+        : uint32_t(cvars::d3d12_depth_native_probe - 1);
+    // Distinct PSO/shader storage keys for diagnostic modes; no guest shader
+    // address or executable data is changed.
+    if (depth_native_probe_current_mode <= 3) {
+      pixel_shader_modification.value |= uint64_t(depth_native_probe_current_mode) << 62;
+    }
+  }
+
+  if (omit_depth_coverage) {
+    // Reserved upper bits; mode 5 is reserved for the old v10 variants.
+    pixel_shader_modification.value |= uint64_t(3) << 62;
+    static std::unordered_map<uint64_t, bool> reported_coverage;
+    if (reported_coverage.emplace(pixel_shader->ucode_data_hash(), true).second) {
+      XELOGI("Depth export v11: redundant SV_Coverage omitted, PS {:016X}, modification {:016X}, alpha-to-mask disabled, native depth retained {}",
+          pixel_shader->ucode_data_hash(), pixel_shader_modification.value,
+          depth_copy_direct_load != 6);
+    }
+  }
 
   // Set up the render targets - this may perform dispatches and draws.
   uint32_t normalized_color_mask =
@@ -2697,12 +2814,37 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   } else {
     bound_depth_and_color_render_target_bits = 0;
   }
+  bool depth_export_color_attachment = false;
+  uint32_t pipeline_color_mask = normalized_color_mask;
+  if (cvars::d3d12_depth_export_color_attachment && host_render_targets_used &&
+      bound_depth_and_color_render_target_bits == 1 && pixel_shader &&
+      pixel_shader->writes_depth() && (pixel_shader->writes_color_targets() & 1) &&
+      normalized_depth_control.z_enable && normalized_depth_control.z_write_enable &&
+      normalized_color_mask == 0 &&
+      regs.Get<reg::RB_BLENDCONTROL>(XE_GPU_REG_RB_BLENDCONTROL0).value == 0x10001 &&
+      !draw_util::DoesCoverageDependOnAlpha(regs.Get<reg::RB_COLORCONTROL>()) &&
+      texture_cache_->draw_resolution_scale_x() == 1 &&
+      texture_cache_->draw_resolution_scale_y() == 1 &&
+      render_target_cache_->PrepareDepthExportColorAttachment()) {
+    depth_export_color_attachment = true;
+    // Pipeline-only color output: guest EDRAM ownership and write masks remain
+    // unchanged. The destination is a separate disposable host resource.
+    pipeline_color_mask = 0xF;
+    bound_depth_and_color_render_target_bits |= 2;
+    bound_depth_and_color_render_target_formats[1] =
+        uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8);
+    static std::unordered_map<uint64_t, bool> reported;
+    if (reported.emplace(pixel_shader->ucode_data_hash(), true).second) {
+      XELOGI("Depth export experiment v9: auxiliary RT0 enabled for depth-only PS {:016X}",
+             pixel_shader->ucode_data_hash());
+    }
+  }
   void* pipeline_handle;
   ID3D12RootSignature* root_signature;
   if (!pipeline_cache_->ConfigurePipeline(
           vertex_shader_translation, pixel_shader_translation,
           primitive_processing_result, normalized_depth_control,
-          normalized_color_mask, bound_depth_and_color_render_target_bits,
+          pipeline_color_mask, bound_depth_and_color_render_target_bits,
           bound_depth_and_color_render_target_formats, &pipeline_handle,
           &root_signature)) {
     return false;
@@ -2723,6 +2865,21 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
         reinterpret_cast<void*>(pipeline_handle));
     current_guest_pipeline_ = pipeline_handle;
     current_external_pipeline_ = nullptr;
+  }
+
+  if (depth_export_color_attachment) {
+    render_target_cache_->BindDepthExportColorAttachment();
+  }
+
+  if (depth_native_probe_current_mode == 4) {
+    static uint32_t clear_reported = 0;
+    uint32_t bit = pixel_shader->ucode_data_hash() == 0x2C8702E80FB61745ull ? 1u : 2u;
+    if (!(clear_reported & bit)) {
+      XELOGI("Native depth probe v10 clear control: mode 4, PS {:016X}, draw skipped, auxiliary attachment {}",
+             pixel_shader->ucode_data_hash(), depth_export_color_attachment);
+      clear_reported |= bit;
+    }
+    return true;
   }
 
   // Get dynamic rasterizer state.
@@ -2766,6 +2923,19 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   // Update viewport, scissor, blend factor and stencil reference.
   UpdateFixedFunctionState(viewport_info, scissor, primitive_polygonal,
                            normalized_depth_control);
+
+  if (depth_native_probe_current_mode && pixel_shader) {
+    uint64_t key = pixel_shader->ucode_data_hash() ^ (uint64_t(depth_native_probe_current_mode) << 56);
+    static std::unordered_map<uint64_t, bool> reported_viewports;
+    if (reported_viewports.emplace(key, true).second) {
+      XELOGI("Native depth probe v10 draw: mode {}, PS {:016X}, guest primitive {}, count {}, viewport ({},{}) {}x{} depth {}..{}, scissor ({},{}) {}x{}, NDC scale ({},{},{}) offset ({},{},{})",
+          depth_native_probe_current_mode, pixel_shader->ucode_data_hash(), uint32_t(primitive_type), index_count,
+          viewport_info.xy_offset[0], viewport_info.xy_offset[1], viewport_info.xy_extent[0], viewport_info.xy_extent[1],
+          viewport_info.z_min, viewport_info.z_max, scissor.offset[0], scissor.offset[1], scissor.extent[0], scissor.extent[1],
+          viewport_info.ndc_scale[0], viewport_info.ndc_scale[1], viewport_info.ndc_scale[2],
+          viewport_info.ndc_offset[0], viewport_info.ndc_offset[1], viewport_info.ndc_offset[2]);
+    }
+  }
 
   // Update system constants before uploading them.
   // TODO(Triang3l): With ROV, pass the disabled render target mask for safety.
@@ -3111,9 +3281,50 @@ bool D3D12CommandProcessor::IssueCopy() {
   ReadbackResolveMode readback_mode = GetReadbackResolveMode();
   if (readback_mode == ReadbackResolveMode::kDisabled) {
     uint32_t written_address, written_length;
-    return render_target_cache_->Resolve(*memory_, *shared_memory_,
+    bool resolved = render_target_cache_->Resolve(*memory_, *shared_memory_,
                                          *texture_cache_, written_address,
                                          written_length);
+    if (resolved && written_length && cvars::d3d12_depth_copy_checkpoints &&
+        cvars::d3d12_depth_copy_probe_midpoint &&
+        register_file_->Get<reg::RB_COPY_CONTROL>().copy_src_select == 4) {
+      auto* ps = active_pixel_shader();
+      uint64_t hash = ps ? ps->ucode_data_hash() : 0;
+      uint32_t bit = hash == 0x2C8702E80FB61745ull ? 1u :
+                     hash == 0x7547A62386346CD9ull ? 2u : 0u;
+      bit <<= 2 * depth_native_probe_current_mode;
+      static uint32_t checked = 0;
+      if (bit && !(checked & bit)) {
+        checked |= bit;
+        ID3D12Resource* rb = RequestReadbackBuffer(written_length);
+        if (rb) {
+          shared_memory_->UseAsCopySource(); SubmitBarriers();
+          deferred_command_list_.D3DCopyBufferRegion(rb, 0, shared_memory_->GetBuffer(),
+                                                     written_address, written_length);
+          bool completed = EndSubmission(false) && AwaitAllQueueOperationsCompletion();
+          void* mapped = nullptr; D3D12_RANGE range = {0, written_length};
+          if (completed && SUCCEEDED(rb->Map(0, &range, &mapped))) {
+            const uint8_t* p = static_cast<const uint8_t*>(mapped);
+            uint32_t nonzero = 0, midpoint = 0, quarter = 0, first = 0;
+            for (uint32_t i = 0; i + 4 <= written_length; i += 4) {
+              uint32_t word = (uint32_t(p[i]) << 24) | (uint32_t(p[i + 1]) << 16) |
+                              (uint32_t(p[i + 2]) << 8) | p[i + 3];
+              if (!i) first = word;
+              uint32_t depth = word >> 8;
+              nonzero += depth != 0; midpoint += depth == 0x800000; quarter += depth == 0x400000;
+            }
+            XELOGI("Depth checkpoint v8 guest: PS {:016X}, address {:08X}, bytes {}, nonzero depth words {}, midpoint words {}, first word BE {:08X}, native probe mode {}, quarter words {}",
+                   hash, written_address, written_length, nonzero, midpoint, first, depth_native_probe_current_mode, quarter);
+            D3D12_RANGE no_write = {0, 0}; rb->Unmap(0, &no_write);
+          } else {
+            XELOGE("Depth checkpoint v8 guest read failed: PS {:016X}", hash);
+          }
+          if (!BeginSubmission(false)) return false;
+        } else {
+          XELOGE("Depth checkpoint v8 guest allocation failed: PS {:016X}", hash);
+        }
+      }
+    }
+    return resolved;
   } else {
     return IssueCopy_ReadbackResolvePath();
   }

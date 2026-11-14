@@ -1998,6 +1998,14 @@ void DxbcShaderTranslator::CompletePixelShader_AlphaToMaskSample(
 }
 
 void DxbcShaderTranslator::CompletePixelShader_AlphaToMask() {
+  // v11: high modification bits 3, except the existing v10 probe mode 3
+  // (depth-copy mode 5), encode a state-guarded redundant coverage omission.
+  // The command processor permits this only when guest alpha-to-mask is off.
+  if (!edram_rov_used_ &&
+      (GetDxbcShaderModification().value >> 62) == 3 &&
+      GetDxbcShaderModification().pixel.depth_copy_direct_load != 5) {
+    return;
+  }
   // Check if alpha to coverage can be done at all in this shader.
   if (!current_shader().writes_color_target(0) ||
       IsForceEarlyDepthStencilGlobalFlagEnabled()) {

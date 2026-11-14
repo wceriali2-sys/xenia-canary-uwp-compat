@@ -1,3 +1,5 @@
+**Xenia UWP 1.1.7.11** recuperou os efeitos de Battle of Z no teste no Xbox Series X. Consulte a [Release uwp-v1.1.7.11](https://github.com/mateusmol-bruh/xenia-canary-uwp-rb2/releases/tag/uwp-v1.1.7.11) e as [instruções de instalação](docs/v11/README.md).
+
 <p align="center">
   <img src="docs/rb2/images/banner.svg" alt="Xenia UWP — efeitos de Ki de Raging Blast 2" width="100%">
 </p>

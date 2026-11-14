@@ -32,7 +32,7 @@ def main():
             assert (p.parent / path).exists(), ('Broken local link', str(p.relative_to(ROOT)), link)
             checked += 1
     identity = ET.parse(ROOT / 'xenia-canary-uwp/Package.appxmanifest').getroot().find('{*}Identity').attrib
-    assert identity['Name'] == 'XeniaUWP.GPUTrace' and identity['Version'] == '1.1.7.4'
+    assert identity['Name'] == 'XeniaUWP.GPUTrace' and identity['Version'] == '1.1.7.11'
     project = (ROOT / 'xenia-canary-uwp/xenia-canary-uwp.vcxproj').read_text(encoding='utf-8-sig')
     assert 'Codex-Xenia' not in project
     assert 'PackageCertificatePassword' not in project and 'PackageCertificateKeyFile' not in project

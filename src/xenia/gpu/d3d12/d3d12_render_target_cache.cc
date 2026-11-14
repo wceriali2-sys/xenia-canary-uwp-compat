@@ -32,6 +32,23 @@
 #include "xenia/ui/d3d12/d3d12_provider.h"
 #include "xenia/ui/d3d12/d3d12_util.h"
 
+DECLARE_bool(d3d12_depth_copy_probe_midpoint);
+
+DEFINE_bool(d3d12_depth_export_color_attachment, false,
+            "Experimental auxiliary color attachment for depth-only pixel "
+            "shaders exporting RT0 with opaque blending. Restart required.",
+            "D3D12");
+
+DEFINE_bool(d3d12_depth_copy_checkpoints, false,
+            "Diagnostic only: read native depth before resolve and guest data "
+            "after resolve. Forces GPU synchronization for recognized copies.",
+            "D3D12");
+
+DEFINE_bool(d3d12_d24s8_use_d32fs8, false,
+            "Experimental D32FS8 host backing for guest D24S8 render targets. "
+            "Restart required; may change precision and polygon bias behavior.",
+            "D3D12");
+
 DEFINE_bool(
     native_stencil_value_output_d3d12_intel, false,
     "Allow stencil reference output usage on Direct3D 12 on Intel GPUs - not "
@@ -68,6 +85,8 @@ DEFINE_string(
 namespace xe {
 namespace gpu {
 namespace d3d12 {
+
+extern thread_local uint32_t depth_native_probe_current_mode;
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -1350,6 +1369,130 @@ bool D3D12RenderTargetCache::Resolve(const Memory& memory,
   DeferredCommandList& command_list =
       command_processor_.GetDeferredCommandList();
 
+  // One-shot diagnostic for the two observed copy families. Read the native
+  // depth plane before dumping it to EDRAM; no guest memory is modified.
+  if (cvars::d3d12_depth_copy_checkpoints &&
+      cvars::d3d12_depth_copy_probe_midpoint &&
+      GetPath() == Path::kHostRenderTargets &&
+      register_file().Get<reg::RB_COPY_CONTROL>().copy_src_select == 4) {
+    auto* ps = command_processor_.active_pixel_shader();
+    uint64_t hash = ps ? ps->ucode_data_hash() : 0;
+    uint32_t bit = hash == 0x2C8702E80FB61745ull ? 1u :
+                   hash == 0x7547A62386346CD9ull ? 2u : 0u;
+    uint32_t native_probe_mode = depth_native_probe_current_mode;
+    bit <<= 2 * native_probe_mode;
+    static uint32_t checked = 0;
+    auto* base_rt = last_update_accumulated_render_targets()[0];
+    if (bit && !(checked & bit) && base_rt) {
+      checked |= bit;
+      auto& rt = *static_cast<D3D12RenderTarget*>(base_rt);
+      ID3D12Device* diagnostic_device = command_processor_.GetD3D12Provider().GetDevice();
+      D3D12_RESOURCE_DESC desc = rt.resource()->GetDesc();
+      D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint;
+      UINT rows = 0; UINT64 row_bytes = 0, total_bytes = 0;
+      diagnostic_device->GetCopyableFootprints(&desc, 0, 1, 0, &footprint,
+                                               &rows, &row_bytes, &total_bytes);
+      if (desc.SampleDesc.Count == 1 && total_bytes <= UINT32_MAX) {
+        ID3D12Resource* rb = command_processor_.RequestReadbackBuffer(uint32_t(total_bytes));
+        if (rb) {
+          command_processor_.PushTransitionBarrier(rt.resource(),
+              rt.SetResourceState(D3D12_RESOURCE_STATE_COPY_SOURCE),
+              D3D12_RESOURCE_STATE_COPY_SOURCE);
+          command_processor_.SubmitBarriers();
+          D3D12_TEXTURE_COPY_LOCATION source = {};
+          source.pResource = rt.resource();
+          source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+          source.SubresourceIndex = 0;
+          D3D12_TEXTURE_COPY_LOCATION dest = {};
+          dest.pResource = rb;
+          dest.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+          dest.PlacedFootprint = footprint;
+          command_list.D3DCopyTextureRegion(&dest, 0, 0, 0, &source, nullptr);
+          bool completed = command_processor_.EndSubmission(false) &&
+                           command_processor_.AwaitAllQueueOperationsCompletion();
+          void* mapped = nullptr;
+          D3D12_RANGE range = {0, size_t(total_bytes)};
+          if (completed && SUCCEEDED(rb->Map(0, &range, &mapped))) {
+            uint32_t width = std::min(uint32_t(desc.Width),
+                register_file().Get<reg::RB_SURFACE_INFO>().surface_pitch);
+            float ys = register_file().Get<float>(XE_GPU_REG_PA_CL_VPORT_YSCALE);
+            uint32_t height = ys < 0.0f && ys > -16384.0f
+                ? std::min(desc.Height, uint32_t(-ys * 2.0f)) : desc.Height;
+            uint32_t stride = uint32_t(row_bytes / desc.Width);
+            XELOGI("Depth checkpoint v8 native: PS {:016X}, resource format {}, footprint format {}, {}x{}, stride {}, row pitch {}, native probe mode {}",
+                hash, uint32_t(desc.Format), uint32_t(footprint.Footprint.Format),
+                width, height, stride, footprint.Footprint.RowPitch, native_probe_mode);
+            if (width && height && stride >= 4) {
+              uint32_t xs[] = {0, width / 2, width - 1};
+              uint32_t ysamples[] = {0, height / 2, height - 1};
+              for (uint32_t y : ysamples) for (uint32_t x : xs) {
+                const uint8_t* p = static_cast<const uint8_t*>(mapped) +
+                    footprint.Offset + size_t(y) * footprint.Footprint.RowPitch + size_t(x) * stride;
+                uint32_t raw; float floating;
+                std::memcpy(&raw, p, 4); std::memcpy(&floating, p, 4);
+                XELOGI("Depth checkpoint v8 native sample: PS {:016X}, ({},{}), raw {:08X}, float {}, native probe mode {}",
+                       hash, x, y, raw, floating, native_probe_mode);
+              }
+            }
+            D3D12_RANGE no_write = {0, 0}; rb->Unmap(0, &no_write);
+          } else {
+            XELOGE("Depth checkpoint v8 native read failed: PS {:016X}", hash);
+          }
+          if (!command_processor_.BeginSubmission(false)) return false;
+          if (native_probe_mode && rt.depth_export_color_) {
+            ID3D12Resource* color = rt.depth_export_color_.Get();
+            D3D12_RESOURCE_DESC cd = color->GetDesc();
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT cf;
+            UINT cr = 0; UINT64 cb = 0, ct = 0;
+            diagnostic_device->GetCopyableFootprints(&cd, 0, 1, 0, &cf, &cr, &cb, &ct);
+            ID3D12Resource* color_rb = ct <= UINT32_MAX
+                ? command_processor_.RequestReadbackBuffer(uint32_t(ct)) : nullptr;
+            if (color_rb && cd.SampleDesc.Count == 1) {
+              command_processor_.PushTransitionBarrier(color, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                       D3D12_RESOURCE_STATE_COPY_SOURCE);
+              command_processor_.SubmitBarriers();
+              D3D12_TEXTURE_COPY_LOCATION cs = {}; cs.pResource = color;
+              cs.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+              D3D12_TEXTURE_COPY_LOCATION dd = {}; dd.pResource = color_rb;
+              dd.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; dd.PlacedFootprint = cf;
+              command_list.D3DCopyTextureRegion(&dd, 0, 0, 0, &cs, nullptr);
+              command_processor_.PushTransitionBarrier(color, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
+              command_processor_.SubmitBarriers();
+              bool color_done = command_processor_.EndSubmission(false) &&
+                                command_processor_.AwaitAllQueueOperationsCompletion();
+              void* color_map = nullptr; D3D12_RANGE color_range = {0, size_t(ct)};
+              if (color_done && SUCCEEDED(color_rb->Map(0, &color_range, &color_map))) {
+                uint32_t w = std::min(uint32_t(cd.Width), register_file().Get<reg::RB_SURFACE_INFO>().surface_pitch);
+                float yf = register_file().Get<float>(XE_GPU_REG_PA_CL_VPORT_YSCALE);
+                uint32_t h = yf < 0.0f && yf > -16384.0f ? std::min(cd.Height, uint32_t(-yf * 2.0f)) : cd.Height;
+                uint32_t xs[] = {0, w / 2, w ? w - 1 : 0};
+                uint32_t yy[] = {0, h / 2, h ? h - 1 : 0};
+                for (uint32_t y : yy) for (uint32_t x : xs) {
+                  const uint8_t* p = static_cast<const uint8_t*>(color_map) + cf.Offset +
+                      size_t(y) * cf.Footprint.RowPitch + size_t(x) * 4;
+                  XELOGI("Native depth probe v10 color sample: mode {}, PS {:016X}, ({},{}), RGBA {:02X}{:02X}{:02X}{:02X}",
+                         native_probe_mode, hash, x, y, p[0], p[1], p[2], p[3]);
+                }
+                D3D12_RANGE nw = {0, 0}; color_rb->Unmap(0, &nw);
+              } else {
+                XELOGE("Native depth probe v10 color read failed: mode {}, PS {:016X}", native_probe_mode, hash);
+              }
+              if (!command_processor_.BeginSubmission(false)) return false;
+            } else {
+              XELOGE("Native depth probe v10 color allocation unsupported: mode {}, PS {:016X}", native_probe_mode, hash);
+            }
+          }
+        } else {
+          XELOGE("Depth checkpoint v8 native allocation failed: PS {:016X}", hash);
+        }
+      } else {
+        XELOGE("Depth checkpoint v8 native unsupported resource: PS {:016X}, samples {}, bytes {}",
+               hash, desc.SampleDesc.Count, total_bytes);
+      }
+    }
+  }
+
   // Copying.
   bool copied = false;
   if (resolve_info.copy_dest_extent_length) {
@@ -1863,7 +2006,8 @@ DXGI_FORMAT D3D12RenderTargetCache::GetDepthResourceDXGIFormat(
     xenos::DepthRenderTargetFormat format) {
   switch (format) {
     case xenos::DepthRenderTargetFormat::kD24S8:
-      return DXGI_FORMAT_R24G8_TYPELESS;
+      return cvars::d3d12_d24s8_use_d32fs8 ? DXGI_FORMAT_R32G8X24_TYPELESS
+                                             : DXGI_FORMAT_R24G8_TYPELESS;
     case xenos::DepthRenderTargetFormat::kD24FS8:
       return DXGI_FORMAT_R32G8X24_TYPELESS;
     default:
@@ -1876,7 +2020,8 @@ DXGI_FORMAT D3D12RenderTargetCache::GetDepthDSVDXGIFormat(
     xenos::DepthRenderTargetFormat format) {
   switch (format) {
     case xenos::DepthRenderTargetFormat::kD24S8:
-      return DXGI_FORMAT_D24_UNORM_S8_UINT;
+      return cvars::d3d12_d24s8_use_d32fs8 ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+                                             : DXGI_FORMAT_D24_UNORM_S8_UINT;
     case xenos::DepthRenderTargetFormat::kD24FS8:
       return DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
     default:
@@ -1889,7 +2034,8 @@ DXGI_FORMAT D3D12RenderTargetCache::GetDepthSRVDepthDXGIFormat(
     xenos::DepthRenderTargetFormat format) {
   switch (format) {
     case xenos::DepthRenderTargetFormat::kD24S8:
-      return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+      return cvars::d3d12_d24s8_use_d32fs8 ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS
+                                             : DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
     case xenos::DepthRenderTargetFormat::kD24FS8:
       return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
     default:
@@ -1902,7 +2048,8 @@ DXGI_FORMAT D3D12RenderTargetCache::GetDepthSRVStencilDXGIFormat(
     xenos::DepthRenderTargetFormat format) {
   switch (format) {
     case xenos::DepthRenderTargetFormat::kD24S8:
-      return DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+      return cvars::d3d12_d24s8_use_d32fs8 ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT
+                                             : DXGI_FORMAT_X24_TYPELESS_G8_UINT;
     case xenos::DepthRenderTargetFormat::kD24FS8:
       return DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
     default:
@@ -1926,6 +2073,14 @@ RenderTargetCache::RenderTarget* D3D12RenderTargetCache::CreateRenderTarget(
   resource_desc.MipLevels = 1;
   if (key.is_depth) {
     resource_desc.Format = GetDepthResourceDXGIFormat(key.GetDepthFormat());
+    if (cvars::d3d12_d24s8_use_d32fs8 &&
+        key.GetDepthFormat() == xenos::DepthRenderTargetFormat::kD24S8) {
+      static bool reported_d32_backing = false;
+      if (!reported_d32_backing) {
+        XELOGI("Depth backing experiment v7: guest D24S8 uses D32_FLOAT_S8X24_UINT host resource; guest packing unchanged");
+        reported_d32_backing = true;
+      }
+    }
   } else {
     resource_desc.Format = GetColorResourceDXGIFormat(key.GetColorFormat());
   }
@@ -5467,6 +5622,67 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
       }
     }
   }
+}
+
+bool D3D12RenderTargetCache::PrepareDepthExportColorAttachment() {
+  if (GetPath() != Path::kHostRenderTargets) return false;
+  auto* base = last_update_accumulated_render_targets()[0];
+  if (!base) return false;
+  auto& depth = *static_cast<D3D12RenderTarget*>(base);
+  if (depth.depth_export_color_ && depth.depth_export_color_view_.IsValid()) return true;
+  auto view = descriptor_pool_color_->AllocateDescriptor();
+  if (!view.IsValid()) {
+    XELOGE("Depth export experiment v9: auxiliary RTV allocation failed");
+    return false;
+  }
+  D3D12_RESOURCE_DESC desc = depth.resource()->GetDesc();
+  desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+  Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+  ID3D12Device* device = command_processor_.GetD3D12Provider().GetDevice();
+  HRESULT hr = device->CreateCommittedResource(&ui::d3d12::util::kHeapPropertiesDefault,
+      D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+      IID_PPV_ARGS(&resource));
+  if (FAILED(hr)) {
+    XELOGE("Depth export experiment v9: auxiliary resource creation failed ({:08X})", uint32_t(hr));
+    return false;
+  }
+  D3D12_RENDER_TARGET_VIEW_DESC rv = {};
+  rv.Format = desc.Format;
+  rv.ViewDimension = desc.SampleDesc.Count > 1 ? D3D12_RTV_DIMENSION_TEXTURE2DMS
+                                             : D3D12_RTV_DIMENSION_TEXTURE2D;
+  device->CreateRenderTargetView(resource.Get(), &rv, view.GetHandle());
+  depth.depth_export_color_ = std::move(resource);
+  depth.depth_export_color_view_ = std::move(view);
+  XELOGI("Depth export experiment v9: separate auxiliary RGBA8 resource created ({}x{}, {} samples)",
+         desc.Width, desc.Height, desc.SampleDesc.Count);
+  return true;
+}
+
+void D3D12RenderTargetCache::BindDepthExportColorAttachment() {
+  auto* base = last_update_accumulated_render_targets()[0];
+  assert_not_null(base);
+  auto& depth = *static_cast<D3D12RenderTarget*>(base);
+  assert_true(depth.depth_export_color_view_.IsValid());
+  auto rtv = depth.depth_export_color_view_.GetHandle();
+  auto dsv = depth.descriptor_draw().GetHandle();
+  auto& list = command_processor_.GetDeferredCommandList();
+  list.D3DOMSetRenderTargets(1, &rtv, false, &dsv);
+  if (depth_native_probe_current_mode) {
+    // Diagnostic sentinels avoid mistaking a previous mode's output for a new
+    // shader write. Only the observed copy viewport is cleared.
+    auto desc = depth.resource()->GetDesc();
+    uint32_t w = std::min(uint32_t(desc.Width), register_file().Get<reg::RB_SURFACE_INFO>().surface_pitch);
+    float yf = register_file().Get<float>(XE_GPU_REG_PA_CL_VPORT_YSCALE);
+    uint32_t h = yf < 0.0f && yf > -16384.0f ? std::min(desc.Height, uint32_t(-yf * 2.0f)) : 0;
+    D3D12_RECT rect = {0, 0, LONG(w), LONG(h)};
+    const float black[4] = {0, 0, 0, 0};
+    command_processor_.SubmitBarriers();
+    list.D3DClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 0.25f, 0, 1, &rect);
+    list.D3DClearRenderTargetView(rtv, black, 1, &rect);
+  }
+  // Restore the tracked guest attachments on the following draw.
+  are_current_command_list_render_targets_valid_ = false;
 }
 
 void D3D12RenderTargetCache::SetCommandListRenderTargets(

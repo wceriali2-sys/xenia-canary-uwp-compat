@@ -1693,7 +1693,7 @@ void EmulatorWindow::VibrateController(xe::hid::InputSystem* input_sys,
 
 void EmulatorWindow::GamepadHotKeys() {
   XELOGI("GPU trace: controller listener v2 started (Back + LB, 3-second delay)");
-  XELOGI("GPU trace: v4 manual RB2 particle depth experiment available; trace offsets fixed");
+  XELOGI("GPU trace: v11 state-guarded depth coverage experiment; previous diagnostics retained");
   X_INPUT_STATE state;
   bool trace_combo_held[XUserMaxUserCount] = {};
   bool controller_seen = false;

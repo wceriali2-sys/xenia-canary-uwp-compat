@@ -36,6 +36,19 @@ DEFINE_bool(dxbc_source_map, false,
             "for debugging.",
             "GPU");
 
+DEFINE_bool(d3d12_depth_export_omit_coverage, false,
+            "Experimental RTV depth export without redundant SV_Coverage when "
+            "guest alpha-to-mask is disabled. Applies by draw state, not title.",
+            "D3D12");
+
+DEFINE_bool(d3d12_depth_copy_probe_midpoint, false,
+            "Diagnostic only: export constant 0.5 depth in recognized copies.",
+            "D3D12");
+
+DEFINE_bool(d3d12_depth_copy_direct_load, false,
+            "Experimental direct D24 loads for recognized depth-copy shaders.",
+            "D3D12");
+
 DEFINE_bool(rb2_particle_manual_depth, false,
             "Experimental RB2 particle occlusion using the main scene depth texture.",
             "D3D12");
@@ -1206,6 +1219,76 @@ void DxbcShaderTranslator::CompleteShaderCode() {
       a_.OpDiscard(true, dxbc::Src::R(sample, dxbc::Src::kXXXX));
       PopSystemTemp(2);
     }
+  }
+
+  // Experimental repair at the copy pass, rather than at each game's
+  // particle shader. The native draw guards recognize canonical copy shaders,
+  // validate the D24 descriptor and viewport, and keep the operation opt-in.
+  uint32_t depth_copy_mode =
+      GetDxbcShaderModification().pixel.depth_copy_direct_load;
+  if (is_pixel_shader() && !edram_rov_used_ && (depth_copy_mode == 5 || depth_copy_mode == 6)) {
+    // Diagnostic sentinel: distinguishes source sampling from rasterization,
+    // depth output and resolve. This is not a replacement scene depth.
+    assert_true(current_shader().writes_depth());
+    a_.OpMov(dxbc::Dest::R(system_temp_depth_stencil_, 0b0001),
+             dxbc::Src::LF(0.5f));
+  } else if (is_pixel_shader() && !edram_rov_used_ && depth_copy_mode) {
+    assert_true(current_shader().writes_depth());
+    uint32_t fetch_index = (depth_copy_mode - 1) >> 1;
+    bool downsample_2x = ((depth_copy_mode - 1) & 1) != 0;
+    bool reduce_2x2 = downsample_2x && fetch_index == 0;
+    // This binding already exists in the original shader, preserving the
+    // shared resource layout across modifications and cached translations.
+    uint32_t binding_index =
+        FindOrAddTextureBinding(fetch_index, xenos::FetchOpDimension::k2D, false);
+    const TextureBinding& binding = texture_bindings_[binding_index];
+    in_position_used_ |= 0b0011;
+    uint32_t coords = PushSystemTemp(0b1100);
+    uint32_t sample = PushSystemTemp();
+    uint32_t maximum = PushSystemTemp();
+    a_.OpMul(dxbc::Dest::R(coords, 0b0011),
+             dxbc::Src::V1D(in_reg_ps_position_),
+             dxbc::Src::LF(downsample_2x ? 2.0f : 1.0f));
+    a_.OpFToU(dxbc::Dest::R(coords, 0b0011), dxbc::Src::R(coords));
+    if (reduce_2x2) {
+      // Floor(2 * (pixel + 0.5)) points at the second source texel.
+      a_.OpIAdd(dxbc::Dest::R(coords, 0b0011),
+                dxbc::Src::R(coords), dxbc::Src::LI(-1));
+    }
+    dxbc::Src resource(dxbc::Src::LF(0.0f));
+    if (bindless_resources_used_) {
+      if (srv_index_bindless_textures_2d_ == kBindingIndexUnallocated) {
+        srv_index_bindless_textures_2d_ = srv_count_++;
+      }
+      if (cbuffer_index_descriptor_indices_ == kBindingIndexUnallocated) {
+        cbuffer_index_descriptor_indices_ = cbuffer_count_++;
+      }
+      uint32_t descriptor = binding.bindless_descriptor_index;
+      a_.OpMov(dxbc::Dest::R(sample, 0b1000),
+               dxbc::Src::CB(cbuffer_index_descriptor_indices_,
+                             uint32_t(CbufferRegister::kDescriptorIndices),
+                             descriptor >> 2).Select(descriptor & 3));
+      resource = dxbc::Src::T(srv_index_bindless_textures_2d_,
+                              dxbc::Index(sample, 3));
+    } else {
+      resource = dxbc::Src::T(binding.bindful_srv_index,
+          uint32_t(SRVMainRegister::kBindfulTexturesStart) + binding_index);
+    }
+    a_.OpLd(dxbc::Dest::R(maximum, 0b0001), dxbc::Src::R(coords),
+            0b1111, resource);
+    if (reduce_2x2) {
+      // Match the observed farthest-depth reduction over a 2x2 footprint.
+      for (uint32_t tap = 1; tap < 4; ++tap) {
+        a_.OpLd(dxbc::Dest::R(sample, 0b0001), dxbc::Src::R(coords),
+                0b1111, resource, tap & 1, tap >> 1);
+        a_.OpMax(dxbc::Dest::R(maximum, 0b0001),
+                 dxbc::Src::R(maximum, dxbc::Src::kXXXX),
+                 dxbc::Src::R(sample, dxbc::Src::kXXXX));
+      }
+    }
+    a_.OpMov(dxbc::Dest::R(system_temp_depth_stencil_, 0b0001),
+             dxbc::Src::R(maximum, dxbc::Src::kXXXX), true);
+    PopSystemTemp(3);
   }
 
   // Write stage-specific epilogue.
@@ -3340,7 +3423,9 @@ void DxbcShaderTranslator::WriteOutputSignature() {
       // Coverage output for alpha to mask (SV_Coverage).
       size_t coverage_position = SIZE_MAX;
       if ((color_targets_written & 0b1) &&
-          !IsForceEarlyDepthStencilGlobalFlagEnabled()) {
+          !IsForceEarlyDepthStencilGlobalFlagEnabled() &&
+          !((GetDxbcShaderModification().value >> 62) == 3 &&
+            GetDxbcShaderModification().pixel.depth_copy_direct_load != 5)) {
         coverage_position = shader_object_.size();
         shader_object_.resize(shader_object_.size() + kParameterDwords);
         ++parameter_count;
@@ -3758,7 +3843,9 @@ void DxbcShaderTranslator::WriteShaderCode() {
       }
       // Coverage output for alpha to mask.
       if ((color_targets_written & 0b1) &&
-          !global_flag_force_early_depth_stencil) {
+          !global_flag_force_early_depth_stencil &&
+          !((GetDxbcShaderModification().value >> 62) == 3 &&
+            GetDxbcShaderModification().pixel.depth_copy_direct_load != 5)) {
         ao_.OpDclOutput(dxbc::Dest::OMask());
       }
       // Depth output.

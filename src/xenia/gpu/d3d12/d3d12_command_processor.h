@@ -331,6 +331,9 @@ class D3D12CommandProcessor final : public CommandProcessor {
   bool IssueCopy_ReadbackResolvePath();
   void InitializeTrace() override;
 
+  // Diagnostic depth checkpoints share the existing submission/readback pool.
+  friend class D3D12RenderTargetCache;
+
  private:
   static constexpr uint32_t kQueueFrames = 3;
 

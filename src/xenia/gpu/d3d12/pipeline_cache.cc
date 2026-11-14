@@ -30,12 +30,18 @@
 #include "xenia/gpu/draw_util.h"
 #include "xenia/gpu/dxbc.h"
 #include "xenia/gpu/dxbc_shader_translator.h"
+#include "xenia/gpu/shaders/bytecode/d3d12_5_1/depth_native_probe_fxc.h"
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/gpu/registers.h"
 #include "xenia/gpu/xenos.h"
 #include "xenia/ui/d3d12/d3d12_util.h"
 
 #include "third_party/fmt/include/fmt/xchar.h"
+
+DEFINE_int32(d3d12_depth_native_probe, 0,
+             "Diagnostic only: 0 off, 1 auto five-mode comparison, 2 native PS, "
+             "3 native VS at Z=0 plus PS, 4 native VS at Z=0.5 plus PS, "
+             "5 clear-only control, 6 translated-shader control. Restart required.", "D3D12");
 
 DEFINE_bool(d3d12_dxbc_disasm, false,
             "Disassemble DXBC shaders after generation.", "D3D12");
@@ -3230,6 +3236,42 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
     state_desc.PS.BytecodeLength = 0;
     state_desc.DepthStencilState.DepthEnable = false;
     state_desc.DepthStencilState.StencilEnable = false;
+  }
+
+  // Diagnostic variants reserve the two high pixel-modification bits. The
+  // normal guest translation ignores those bits; pipeline keys keep modes apart.
+  uint32_t native_probe_mode = uint32_t(description.pixel_shader_modification >> 62);
+  if (cvars::d3d12_depth_native_probe && native_probe_mode &&
+      runtime_description.pixel_shader) {
+    uint64_t ps_hash = runtime_description.pixel_shader->shader().ucode_data_hash();
+    if (ps_hash == 0x2C8702E80FB61745ull || ps_hash == 0x7547A62386346CD9ull) {
+      auto fingerprint = [](D3D12_SHADER_BYTECODE code) {
+        uint64_t hash = 14695981039346656037ull;
+        const uint8_t* p = static_cast<const uint8_t*>(code.pShaderBytecode);
+        for (size_t i = 0; i < code.BytecodeLength; ++i) { hash ^= p[i]; hash *= 1099511628211ull; }
+        return hash;
+      };
+      uint64_t original_vs = fingerprint(state_desc.VS);
+      uint64_t original_ps = fingerprint(state_desc.PS);
+      bool supported = description.cull_mode != PipelineCullMode::kDisableRasterization &&
+          host_vertex_shader_type == Shader::HostVertexShaderType::kVertex &&
+          state_desc.GS.BytecodeLength == 0;
+      if (supported) {
+        state_desc.PS = {probe_v10::pixel_51, sizeof(probe_v10::pixel_51)};
+        if (native_probe_mode == 2) {
+          state_desc.VS = {probe_v10::vertex_zero_51, sizeof(probe_v10::vertex_zero_51)};
+        } else if (native_probe_mode == 3) {
+          state_desc.VS = {probe_v10::vertex_51, sizeof(probe_v10::vertex_51)};
+        }
+      }
+      XELOGI("Native depth probe v10 pipeline: mode {}, PS {:016X}, VS {:016X}, modification {:016X}, applied {}, depth enable {}, write {}, func {}, clip {}, cull {}, samples {}, RTs {}, original VS FNV {:016X}, original PS FNV {:016X}, bound VS FNV {:016X}, bound PS FNV {:016X}",
+          native_probe_mode, ps_hash, runtime_description.vertex_shader->shader().ucode_data_hash(),
+          description.pixel_shader_modification, supported,
+          state_desc.DepthStencilState.DepthEnable, uint32_t(state_desc.DepthStencilState.DepthWriteMask),
+          uint32_t(state_desc.DepthStencilState.DepthFunc), state_desc.RasterizerState.DepthClipEnable,
+          uint32_t(state_desc.RasterizerState.CullMode), state_desc.SampleDesc.Count, state_desc.NumRenderTargets,
+          original_vs, original_ps, fingerprint(state_desc.VS), fingerprint(state_desc.PS));
+    }
   }
 
   // Create the D3D12 pipeline state object.
