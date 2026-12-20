@@ -223,6 +223,12 @@ class ContentManager {
                  const std::filesystem::path& root_path);
   ~ContentManager();
 
+  std::string ResolveHddContentPath(const uint64_t xuid,
+                                    const XCONTENT_DATA& data,
+                                    const bool create_directory);
+  void MountHddPackageRoot(const std::string& mount_path,
+                           const std::filesystem::path& package_root);
+
   std::vector<XCONTENT_AGGREGATE_DATA> ListContent(
       const uint32_t device_id, const uint64_t xuid, const uint32_t title_id,
       const XContentType content_type) const;

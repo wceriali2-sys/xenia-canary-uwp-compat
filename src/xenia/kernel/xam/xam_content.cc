@@ -95,12 +95,14 @@ dword_result_t XamContentResolve_entry(
       return X_ERROR_INVALID_PARAMETER;
     }
 
-    std::string root_device_path = "";
+    std::string path;
 
     if (content_data_ptr->device_id ==
         static_cast<uint32_t>(DummyDeviceId::HDD)) {
       constexpr std::string_view kHddPartition =
           "\\Device\\Harddisk0\\Partition1";
+      path = kernel_state()->content_manager()->ResolveHddContentPath(
+          xuid, *content_data_ptr, create_directory != 0);
       if (root_name_ptr) {
         const std::string root_name = std::string(root_name_ptr.value()) + ':';
         auto file_system = kernel_state()->file_system();
@@ -110,29 +112,30 @@ dword_result_t XamContentResolve_entry(
           file_system->RegisterSymbolicLink(root_name,
                                             std::string(kHddPartition) + '\\');
         }
-        root_device_path = root_name + "\\Content\\";
-      } else {
-        root_device_path = std::string(kHddPartition) + "\\Content\\";
+        path = root_name + path.substr(kHddPartition.size());
       }
     } else if (content_data_ptr->device_id ==
                static_cast<uint32_t>(DummyDeviceId::ODD)) {
-      // Or GAME, but D: usually means DVD drive meanwhile GAME always pinpoints
-      // to game, even if it is running from HDD
-      root_device_path = "D:\\content\\";
+      path = fmt::format(
+          "D:\\content\\{:016X}\\{:08X}\\{:08X}\\{}", xuid,
+          kernel_state()->title_id(),
+          static_cast<uint32_t>(content_data_ptr->content_type.get()),
+          content_data_ptr->file_name());
     } else {
       return X_ERROR_INVALID_PARAMETER;
     }
 
-    const std::string relative_path = fmt::format(
-        "{:016X}\\{:08X}\\{:08X}\\{}", xuid, kernel_state()->title_id(),
-        static_cast<uint32_t>(content_data_ptr->content_type.get()),
-        content_data_ptr->file_name());
+    XELOGI("XamContentResolve: dev={} type={:08X} file='{}' root='{}' create={} -> '{}' (res={:08X})",
+           static_cast<uint32_t>(content_data_ptr->device_id),
+           static_cast<uint32_t>(content_data_ptr->content_type.get()),
+           content_data_ptr->file_name(),
+           root_name_ptr ? root_name_ptr.value() : "",
+           static_cast<uint32_t>(create_directory), path, result);
 
     char* buffer =
         kernel_memory()->TranslateVirtual<char*>(buffer_ptr.guest_address());
 
-    string_util::copy_truncating(buffer, root_device_path + relative_path,
-                                 buffer_size);
+    string_util::copy_truncating(buffer, path, buffer_size);
 
     // Check if it exists and try to mount that package
     // Result of buffer_ptr is sent to RtlInitAnsiString.

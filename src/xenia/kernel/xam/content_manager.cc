@@ -361,6 +361,60 @@ X_RESULT ContentManager::ReadContentHeaderFile(
   return X_STATUS_NO_SUCH_FILE;
 }
 
+std::string ContentManager::ResolveHddContentPath(
+    const uint64_t xuid, const XCONTENT_DATA& data,
+    const bool create_directory) {
+  auto global_lock = global_critical_region_.Acquire();
+
+  const uint64_t used_xuid =
+      data.content_type == XContentType::kSavedGame ? xuid : 0;
+  const uint32_t title_id = kernel_state_->title_id();
+  const auto package_root = ResolvePackageRoot(
+      used_xuid, title_id, static_cast<XContentType>(data.content_type.get()));
+  const auto mount_path = fmt::format(
+      "\\Device\\Harddisk0\\Partition1\\Content\\{:016X}\\{:08X}\\{:08X}",
+      used_xuid, title_id, static_cast<uint32_t>(data.content_type.get()));
+
+  if (create_directory) {
+    std::error_code ec;
+    std::filesystem::create_directories(package_root, ec);
+    if (ec) {
+      XELOGE("ContentManager: Failed to create {}: {}",
+             xe::path_to_utf8(package_root), ec.message());
+    }
+  }
+
+  MountHddPackageRoot(mount_path, package_root);
+  return mount_path + "\\" + data.file_name();
+}
+
+void ContentManager::MountHddPackageRoot(
+    const std::string& mount_path, const std::filesystem::path& package_root) {
+  auto global_lock = global_critical_region_.Acquire();
+
+  auto file_system = kernel_state_->file_system();
+  const auto entry = file_system->ResolvePath(mount_path);
+  if (entry && entry->device()->mount_path() == mount_path) {
+    return;
+  }
+
+  std::error_code ec;
+  if (!std::filesystem::is_directory(package_root, ec)) {
+    return;
+  }
+
+  auto device =
+      std::make_unique<vfs::HostPathDevice>(mount_path, package_root, false);
+  if (!device->Initialize()) {
+    XELOGE("ContentManager: Failed to mount {} at {}",
+           xe::path_to_utf8(package_root), mount_path);
+    return;
+  }
+  XELOGI("ContentManager: Mounted HDD content {} at {}",
+         xe::path_to_utf8(package_root), mount_path);
+  file_system->RegisterDevice(std::move(device));
+}
+
 X_RESULT ContentManager::CreateContent(const std::string_view root_name,
                                        const uint64_t xuid,
                                        const XCONTENT_AGGREGATE_DATA& data) {
