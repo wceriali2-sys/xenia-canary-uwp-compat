@@ -57,19 +57,24 @@ void XEvent::InitializeNative(void* native_ptr, X_DISPATCH_HEADER* header) {
   assert_not_null(event_);
 }
 
+// Returns the signal state before the set, as KeSetEvent does.
 int32_t XEvent::Set(uint32_t priority_increment, bool wait) {
+  auto [type, state] = event_->Query();
   event_->Set();
-  return 1;
+  return static_cast<int32_t>(state);
 }
 
 int32_t XEvent::Pulse(uint32_t priority_increment, bool wait) {
+  auto [type, state] = event_->Query();
   event_->Pulse();
-  return 1;
+  return static_cast<int32_t>(state);
 }
 
+// Returns the signal state before the reset, as KeResetEvent does.
 int32_t XEvent::Reset() {
+  auto [type, state] = event_->Query();
   event_->Reset();
-  return 1;
+  return static_cast<int32_t>(state);
 }
 void XEvent::Query(uint32_t* out_type, uint32_t* out_state) {
   auto [type, state] = event_->Query();

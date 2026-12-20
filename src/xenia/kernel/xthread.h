@@ -93,7 +93,7 @@ struct XAPC {
   // KAPC is 0x28(40) bytes? (what's passed to ExAllocatePoolWithTag)
   // This is 4b shorter than NT - looks like the reserved dword at +4 is gone.
   // NOTE: stored in guest memory.
-  uint16_t type;                     // +0
+  xe::be<uint16_t> type;             // +0
   uint8_t apc_mode;                  // +2
   uint8_t enqueued;                  // +3
   xe::be<uint32_t> thread_ptr;       // +4
@@ -285,7 +285,7 @@ struct X_KTHREAD {
   xe::be<X_STATUS> wait_result;                   // 0xA0
   uint8_t wait_irql;                              // 0xA4
   uint8_t unk_A5[0xB];                            // 0xA5
-  int32_t apc_disable_count;                      // 0xB0
+  xe::be<int32_t> apc_disable_count;              // 0xB0
   xe::be<int32_t> quantum;                        // 0xB4
   uint8_t unk_B8;                                 // 0xB8
   uint8_t unk_B9;                                 // 0xB9

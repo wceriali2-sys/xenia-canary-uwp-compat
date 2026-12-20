@@ -29,6 +29,8 @@ class HostPathDevice : public Device {
   void Dump(StringBuffer* string_buffer) override;
   Entry* ResolvePath(const std::string_view path) override;
 
+  Entry* AddHostEntry(const std::string_view name);
+
   bool is_read_only() const override { return read_only_; }
 
   const std::string& name() const override { return name_; }

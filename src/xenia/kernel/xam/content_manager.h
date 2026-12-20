@@ -227,7 +227,8 @@ class ContentManager {
                                     const XCONTENT_DATA& data,
                                     const bool create_directory);
   void MountHddPackageRoot(const std::string& mount_path,
-                           const std::filesystem::path& package_root);
+                           const std::filesystem::path& package_root,
+                           const std::string_view file_name);
 
   std::vector<XCONTENT_AGGREGATE_DATA> ListContent(
       const uint32_t device_id, const uint64_t xuid, const uint32_t title_id,

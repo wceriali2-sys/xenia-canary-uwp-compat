@@ -1521,6 +1521,12 @@ void KernelState::InitializeKernelGuestGlobals() {
        kernel_guest_globals_ +
            offsetof32(KernelGuestGlobals, IoDeviceObjectType)}};
   xboxkrnl::xeKeSetEvent(&block->UsbdBootEnumerationDoneEvent, 1, 0);
+
+  // Unsignalled synchronization events
+  block->UsbdDriverLoadRequiredEvent.header.type =
+      1;  // EventSynchronizationObject (auto reset)
+  block->StfsDeviceErrorEvent.header.type =
+      1;  // EventSynchronizationObject (auto reset)
 }
 
 void KernelState::InitializeXbdmCpuCounters() {
