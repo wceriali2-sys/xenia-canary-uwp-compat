@@ -347,9 +347,35 @@ X_STATUS Emulator::TerminateTitle() {
   }
 
   kernel_state_->TerminateTitle();
+
+  // Destroying the main thread frees its stack and TLS, so it must happen
+  // before the title memory is released.
+  main_thread_.reset();
+
+  // Release everything the title allocated, keeping the memory of host threads
+  // created while it was running.
+  memory_->ReleaseTitleAllocations(
+      kernel_state_->GetHostThreadGuestAddresses());
+
+  file_system_->UnregisterSymbolicLink(kDefaultPartitionSymbolicLink);
+  file_system_->UnregisterSymbolicLink(kDefaultGameSymbolicLink);
+
+  if (!title_mount_path_.empty()) {
+    file_system_->UnregisterDevice(title_mount_path_);
+    title_mount_path_.clear();
+  }
+
+  plugin_loader_->UnloadTitlePlugins();
+  patcher_->Reset();
+
   title_id_ = std::nullopt;
   title_name_ = "";
   title_version_ = "";
+
+  if (display_window_) {
+    display_window_->ResetIcon();
+  }
+
   on_terminate();
   return X_STATUS_SUCCESS;
 }
@@ -441,6 +467,8 @@ X_STATUS Emulator::MountPath(const std::filesystem::path& path,
     return X_STATUS_NO_SUCH_FILE;
   }
 
+  title_mount_path_ = mount_path;
+
   file_system_->UnregisterSymbolicLink(kDefaultPartitionSymbolicLink);
   file_system_->UnregisterSymbolicLink(kDefaultGameSymbolicLink);
   file_system_->UnregisterSymbolicLink("plugins:");
@@ -528,34 +556,45 @@ Emulator::FileSignatureType GetFileSignature(
 
 X_STATUS Emulator::LaunchPath(const std::filesystem::path& path) {
   X_STATUS mount_result = X_STATUS_SUCCESS;
+  X_STATUS result = X_STATUS_NOT_SUPPORTED;
 
   switch (xe::GetFileSignature(path)) {
     case FileSignatureType::XEX1:
     case FileSignatureType::XEX2:
     case FileSignatureType::ELF: {
       mount_result = MountPath(path, "\\Device\\Harddisk0\\Partition1");
-      return mount_result ? mount_result : LaunchXexFile(path);
+      result = mount_result ? mount_result : LaunchXexFile(path);
     } break;
     case FileSignatureType::LIVE:
     case FileSignatureType::CON:
     case FileSignatureType::PIRS: {
       mount_result = MountPath(path, "\\Device\\Cdrom0");
-      return mount_result ? mount_result : LaunchStfsContainer(path);
+      result = mount_result ? mount_result : LaunchStfsContainer(path);
     } break;
     case FileSignatureType::XISO: {
       mount_result = MountPath(path, "\\Device\\Cdrom0");
-      return mount_result ? mount_result : LaunchDiscImage(path);
+      result = mount_result ? mount_result : LaunchDiscImage(path);
     } break;
     case FileSignatureType::ZAR: {
       mount_result = MountPath(path, "\\Device\\Cdrom0");
-      return mount_result ? mount_result : LaunchDiscArchive(path);
+      result = mount_result ? mount_result : LaunchDiscArchive(path);
     } break;
     case FileSignatureType::EXE:
     case FileSignatureType::Unknown:
     default:
-      return X_STATUS_NOT_SUPPORTED;
+      result = X_STATUS_NOT_SUPPORTED;
       break;
   }
+
+  if (XSUCCEEDED(result) && kernel_state_) {
+    if (auto xam = kernel_state_->GetKernelModule<kernel::xam::XamModule>(
+            "xam.xex")) {
+      xam->loader_data().host_path =
+          xe::path_to_utf8(std::filesystem::absolute(path));
+    }
+  }
+
+  return result;
 }
 
 X_STATUS Emulator::LaunchXexFile(const std::filesystem::path& path) {
@@ -1343,7 +1382,18 @@ bool Emulator::ExceptionCallback(Exception* ex) {
 void Emulator::WaitUntilExit() {
   while (true) {
     if (main_thread_) {
-      xe::threading::Wait(main_thread_->thread(), false);
+      // The title may also request another executable to be launched from any
+      // of its threads, it is then terminated from the host.
+      xe::threading::WaitHandle* wait_handles[] = {main_thread_->thread(),
+                                                   title_launch_event_.get()};
+      xe::threading::WaitAny(wait_handles, xe::countof(wait_handles), false);
+    }
+
+    if (title_launch_requested_) {
+      break;
+    }
+
+    if (main_thread_) {
       main_thread_ = nullptr;
       title_id_ = std::nullopt;
       title_name_.clear();
@@ -1460,6 +1510,9 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
                      std::string("\\Cache1")};
   auto null_device =
       std::make_unique<vfs::NullDevice>("\\Device\\Harddisk0", null_paths);
+  // Registered by a previously launched title.
+  file_system_->UnregisterDevice(null_device->mount_path());
+
   if (null_device->Initialize()) {
     file_system_->RegisterDevice(std::move(null_device));
   }
@@ -1472,6 +1525,12 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
 
   // Allow xam to request module loads.
   auto xam = kernel_state()->GetKernelModule<kernel::xam::XamModule>("xam.xex");
+
+  // Anything allocated from now on belongs to titles and is released when
+  // they are terminated.
+  if (!memory_->has_system_allocations()) {
+    memory_->CaptureSystemAllocations();
+  }
 
   XELOGI("Loading module {}", module_path);
   auto module = kernel_state_->LoadUserModule(module_path);

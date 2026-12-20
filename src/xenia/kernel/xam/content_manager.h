@@ -256,6 +256,8 @@ class ContentManager {
                        uint32_t& content_license,
                        const uint32_t disc_number = -1);
   X_RESULT CloseContent(const std::string_view root_name);
+  // Closes every package opened by the running title.
+  void CloseTitleContent();
   X_RESULT GetContentThumbnail(const uint64_t xuid,
                                const XCONTENT_AGGREGATE_DATA& data,
                                std::vector<uint8_t>* buffer);

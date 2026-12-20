@@ -10,6 +10,7 @@
 #ifndef XENIA_EMULATOR_H_
 #define XENIA_EMULATOR_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,6 +21,7 @@
 #include "xenia/apu/audio_media_player.h"
 #include "xenia/base/delegate.h"
 #include "xenia/base/exception_handler.h"
+#include "xenia/base/threading.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/game_info_database.h"
 #include "xenia/kernel/util/xlast.h"
@@ -191,8 +193,29 @@ class Emulator {
       std::function<std::vector<std::unique_ptr<hid::InputDriver>>(ui::Window*)>
           input_driver_factory);
 
-  // Terminates the currently running title.
+  // Terminates the currently running title and releases everything it used,
+  // so that another title can be launched.
   X_STATUS TerminateTitle();
+
+  // Requested by the title through XAM, before it terminates itself with
+  // KernelState::TerminateTitle. That makes WaitUntilExit return through
+  // SignalTitleLaunch, the title must then be terminated and the executable
+  // described by the XAM loader data launched.
+  void RequestTitleLaunch() { title_launch_requested_ = true; }
+
+  // Wakes WaitUntilExit if the title requested a launch. Called once the host
+  // can see the thread terminating the title, so it waits for that thread
+  // rather than tearing the title down under it.
+  void SignalTitleLaunch() {
+    if (title_launch_requested_) {
+      title_launch_event_->Set();
+    }
+  }
+
+  bool ConsumeTitleLaunchRequest() {
+    title_launch_event_->Reset();
+    return title_launch_requested_.exchange(false);
+  }
 
   const std::unique_ptr<vfs::Device> CreateVfsDevice(
       const std::filesystem::path& path, const std::string_view mount_path);
@@ -357,6 +380,11 @@ class Emulator {
   kernel::object_ref<kernel::XThread> main_thread_;
   kernel::object_ref<kernel::XHostThread> plugin_loader_thread_;
   std::optional<uint32_t> title_id_;  // Currently running title ID
+  // VFS device the running title was mounted from.
+  std::string title_mount_path_;
+  std::atomic<bool> title_launch_requested_ = false;
+  std::unique_ptr<threading::Event> title_launch_event_ =
+      threading::Event::CreateManualResetEvent(false);
   std::unique_ptr<kernel::util::GameInfoDatabase> game_info_database_;
 
   bool paused_;

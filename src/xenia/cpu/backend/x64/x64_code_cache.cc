@@ -9,6 +9,7 @@
 
 #include "xenia/cpu/backend/x64/x64_code_cache.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -126,6 +127,12 @@ bool X64CodeCache::Initialize() {
   return true;
 }
 
+uintptr_t X64CodeCache::placed_code_end_address() {
+  auto global_lock = global_critical_region_.Acquire();
+  return reinterpret_cast<uintptr_t>(generated_code_execute_base_ +
+                                     generated_code_offset_);
+}
+
 void X64CodeCache::set_indirection_default(uint32_t default_value) {
   indirection_default_value_ = default_value;
 }
@@ -147,6 +154,17 @@ void X64CodeCache::CommitExecutableRange(uint32_t guest_low,
     return;
   }
 
+  {
+    auto global_lock = global_critical_region_.Acquire();
+    const std::pair<uint32_t, uint32_t> range(guest_low, guest_high);
+    if (guest_code_start_marked_ &&
+        std::find(guest_executable_ranges_.cbegin(),
+                  guest_executable_ranges_.cend(),
+                  range) == guest_executable_ranges_.cend()) {
+      guest_executable_ranges_.push_back(range);
+    }
+  }
+
   // Commit the memory.
   xe::memory::AllocFixed(
       indirection_table_base_ + (guest_low - kIndirectionTableBase),
@@ -158,6 +176,39 @@ void X64CodeCache::CommitExecutableRange(uint32_t guest_low,
   for (uint32_t address = guest_low; address < guest_high; ++address) {
     p[(address - kIndirectionTableBase) / 4] = indirection_default_value_;
   }
+}
+
+void X64CodeCache::MarkGuestCodeStart() {
+  auto global_lock = global_critical_region_.Acquire();
+  guest_code_start_marked_ = true;
+  guest_code_start_offset_ = generated_code_offset_;
+  guest_code_start_map_size_ = generated_code_map_.size();
+  MarkGuestUnwindStart();
+}
+
+void X64CodeCache::ResetGuestCode() {
+  auto global_lock = global_critical_region_.Acquire();
+
+  if (!guest_code_start_marked_) {
+    return;
+  }
+
+  uint32_t* indirection_table =
+      reinterpret_cast<uint32_t*>(indirection_table_base_);
+  if (indirection_table) {
+    for (const auto& [guest_low, guest_high] : guest_executable_ranges_) {
+      for (uint32_t address = guest_low; address < guest_high; address += 4) {
+        indirection_table[(address - kIndirectionTableBase) / 4] =
+            indirection_default_value_;
+      }
+    }
+  }
+
+  generated_code_map_.resize(guest_code_start_map_size_);
+  ResetGuestUnwind();
+  XELOGI("Code cache: Released {} bytes of guest code",
+         generated_code_offset_ - guest_code_start_offset_);
+  generated_code_offset_ = guest_code_start_offset_;
 }
 
 void X64CodeCache::PlaceHostCode(uint32_t guest_address, void* machine_code,

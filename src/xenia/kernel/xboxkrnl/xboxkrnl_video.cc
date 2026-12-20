@@ -522,6 +522,20 @@ void VdSwap_entry(
 DECLARE_XBOXKRNL_EXPORT3(VdSwap, kVideo, kImplemented, kHighFrequency,
                          kImportant);
 
+static uint32_t g_vd_global_device_ptr = 0;
+static uint32_t g_vd_global_xam_device_ptr = 0;
+
+void ResetVideoVariables(Memory* memory) {
+  if (g_vd_global_device_ptr) {
+    xe::store_and_swap<uint32_t>(
+        memory->TranslateVirtual(g_vd_global_device_ptr), 0);
+  }
+  if (g_vd_global_xam_device_ptr) {
+    xe::store_and_swap<uint32_t>(
+        memory->TranslateVirtual(g_vd_global_xam_device_ptr), 0);
+  }
+}
+
 void RegisterVideoExports(xe::cpu::ExportResolver* export_resolver,
                           KernelState* kernel_state) {
   auto memory = kernel_state->memory();
@@ -529,19 +543,19 @@ void RegisterVideoExports(xe::cpu::ExportResolver* export_resolver,
   // VdGlobalDevice (4b)
   // Pointer to a global D3D device. Games only seem to set this, so we don't
   // have to do anything. We may want to read it back later, though.
-  uint32_t pVdGlobalDevice =
+  g_vd_global_device_ptr =
       memory->SystemHeapAlloc(4, 32, kSystemHeapPhysical);
   export_resolver->SetVariableMapping("xboxkrnl.exe", ordinals::VdGlobalDevice,
-                                      pVdGlobalDevice);
-  xe::store_and_swap<uint32_t>(memory->TranslateVirtual(pVdGlobalDevice), 0);
+                                      g_vd_global_device_ptr);
 
   // VdGlobalXamDevice (4b)
   // Pointer to the XAM D3D device, which we don't have.
-  uint32_t pVdGlobalXamDevice =
+  g_vd_global_xam_device_ptr =
       memory->SystemHeapAlloc(4, 32, kSystemHeapPhysical);
   export_resolver->SetVariableMapping(
-      "xboxkrnl.exe", ordinals::VdGlobalXamDevice, pVdGlobalXamDevice);
-  xe::store_and_swap<uint32_t>(memory->TranslateVirtual(pVdGlobalXamDevice), 0);
+      "xboxkrnl.exe", ordinals::VdGlobalXamDevice, g_vd_global_xam_device_ptr);
+
+  ResetVideoVariables(memory);
 
   // VdGpuClockInMHz (4b)
   // GPU clock. Xenos is 500MHz. Hope nothing is relying on this timing...

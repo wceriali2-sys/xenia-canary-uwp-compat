@@ -3,7 +3,7 @@
   <Identity
     Name="27d6ba69-e4f1-4b69-b391-8238bab5a432"
     Publisher="CN=XeniaCompat"
-    Version="1.1.7.14" />
+    Version="1.1.7.15" />
   <mp:PhoneIdentity PhoneProductId="27d6ba69-e4f1-4b69-b391-8238bab5a432" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
   <Properties>
     <DisplayName>Xenia Canary Compat</DisplayName>
@@ -48,6 +48,7 @@
   </Applications>
   <Capabilities>
 	  <Capability Name="internetClient" />
+	  <Capability Name="privateNetworkClientServer" />
 	  <rescap:Capability Name="runFullTrust"/>
 	  <rescap:Capability Name="broadFileSystemAccess" />
 	  <uap:Capability Name="removableStorage"/>

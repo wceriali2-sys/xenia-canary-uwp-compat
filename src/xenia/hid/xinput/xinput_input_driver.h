@@ -10,6 +10,8 @@
 #ifndef XENIA_HID_XINPUT_XINPUT_INPUT_DRIVER_H_
 #define XENIA_HID_XINPUT_XINPUT_INPUT_DRIVER_H_
 
+#include <cstdint>
+
 #include "xenia/hid/input_driver.h"
 
 namespace xe {
@@ -32,6 +34,12 @@ class XInputInputDriver final : public InputDriver {
   virtual InputType GetInputType() const override;
 
  private:
+  void InitDsu();
+  void ShutdownDsu();
+  void PollDsu();
+  bool IsDsuTargetUser(uint32_t user_index) const;
+  bool IsDsuConnected() const;
+
   void* module_;
   void* XInputGetCapabilities_;
   void* XInputGetState_;
@@ -39,6 +47,19 @@ class XInputInputDriver final : public InputDriver {
   void* XInputGetKeystroke_;
   void* XInputSetState_;
   void* XInputEnable_;
+
+  uintptr_t dsu_socket_;
+  bool dsu_wsa_started_;
+  uint64_t dsu_last_subscribe_ms_;
+  uint64_t dsu_last_recv_ms_;
+  uint32_t dsu_packet_number_;
+  uint16_t dsu_buttons_;
+  uint8_t dsu_left_trigger_;
+  uint8_t dsu_right_trigger_;
+  int16_t dsu_thumb_lx_;
+  int16_t dsu_thumb_ly_;
+  int16_t dsu_thumb_rx_;
+  int16_t dsu_thumb_ry_;
 };
 
 }  // namespace xinput

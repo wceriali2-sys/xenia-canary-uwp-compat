@@ -40,7 +40,11 @@ xe_global_mutex ::~xe_global_mutex() {
 }
 
 void xe_global_mutex::lock() {
-  EnterCriticalSection(global_critical_section(this));
+  if (!TryEnterCriticalSection(global_critical_section(this))) {
+    waiters_.fetch_add(1, std::memory_order_acq_rel);
+    EnterCriticalSection(global_critical_section(this));
+    waiters_.fetch_sub(1, std::memory_order_acq_rel);
+  }
 }
 void xe_global_mutex::unlock() {
   LeaveCriticalSection(global_critical_section(this));
@@ -48,6 +52,19 @@ void xe_global_mutex::unlock() {
 bool xe_global_mutex::try_lock() {
   BOOL success = TryEnterCriticalSection(global_critical_section(this));
   return success;
+}
+bool xe_global_mutex::try_lock_uncontended() {
+  if (waiters_.load(std::memory_order_acquire) != 0) {
+    return false;
+  }
+  if (!try_lock()) {
+    return false;
+  }
+  if (waiters_.load(std::memory_order_acquire) != 0) {
+    unlock();
+    return false;
+  }
+  return true;
 }
 
 CRITICAL_SECTION* fast_crit(xe_fast_mutex* mutex) {
@@ -69,5 +86,17 @@ bool xe_fast_mutex::try_lock() {
 // guards
 static global_mutex_type global_mutex;
 global_mutex_type& global_critical_region::mutex() { return global_mutex; }
+
+global_unique_lock_type global_critical_region::TryAcquireUncontended() {
+#if XE_PLATFORM_WIN32 == 1 && XE_ENABLE_FAST_WIN32_MUTEX == 1
+  const bool locked = mutex().try_lock_uncontended();
+#else
+  const bool locked = mutex().try_lock();
+#endif
+  if (!locked) {
+    return global_unique_lock_type(mutex(), std::defer_lock);
+  }
+  return global_unique_lock_type(mutex(), std::adopt_lock);
+}
 
 }  // namespace xe

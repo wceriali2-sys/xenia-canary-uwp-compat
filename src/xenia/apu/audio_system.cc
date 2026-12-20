@@ -253,6 +253,18 @@ void AudioSystem::UnregisterClient(size_t index) {
   assert_true(wait_result == xe::threading::WaitResult::kTimeout);
 }
 
+void AudioSystem::UnregisterAllClients() {
+  for (size_t i = 0; i < kMaximumClientCount; ++i) {
+    {
+      auto global_lock = global_critical_region_.Acquire();
+      if (!clients_[i].in_use) {
+        continue;
+      }
+    }
+    UnregisterClient(i);
+  }
+}
+
 bool AudioSystem::Save(ByteStream* stream) {
   stream->Write(kAudioSaveSignature);
 

@@ -676,6 +676,86 @@ void Memory::SystemHeapFree(uint32_t address, uint32_t* out_region_size) {
   heap->Release(address, out_region_size);
 }
 
+std::array<BaseHeap*, 5> Memory::GetTitleHeaps() {
+  return {&heaps_.v00000000, &heaps_.v40000000, &heaps_.vA0000000,
+          &heaps_.vC0000000, &heaps_.vE0000000};
+}
+
+void Memory::CaptureSystemAllocations() {
+  system_allocations_.clear();
+
+  for (BaseHeap* heap : GetTitleHeaps()) {
+    for (const auto& [base_address, size] : heap->GetAllocations()) {
+      system_allocations_.insert(base_address);
+    }
+  }
+
+  system_physical_allocations_.clear();
+
+  for (const auto& [base_address, size] : heaps_.physical.GetAllocations()) {
+    system_physical_allocations_.insert(base_address);
+  }
+
+  has_system_allocations_ = true;
+}
+
+void Memory::ReleaseTitleAllocations(
+    const std::vector<uint32_t>& preserved_addresses) {
+  if (!has_system_allocations_) {
+    return;
+  }
+
+  auto contains_any = [](const std::vector<uint32_t>& addresses,
+                         uint32_t base_address, uint32_t size) {
+    return std::any_of(addresses.cbegin(), addresses.cend(),
+                       [base_address, size](uint32_t a) {
+                         return a >= base_address && a - base_address < size;
+                       });
+  };
+
+  uint32_t released_count = 0;
+  uint64_t released_size = 0;
+
+  for (BaseHeap* heap : GetTitleHeaps()) {
+    for (const auto& [base_address, size] : heap->GetAllocations()) {
+      if (system_allocations_.count(base_address) != 0 ||
+          contains_any(preserved_addresses, base_address, size)) {
+        continue;
+      }
+
+      const bool released =
+          heap->heap_type() == HeapType::kGuestPhysical
+              ? static_cast<PhysicalHeap*>(heap)->ReleaseView(base_address)
+              : heap->Release(base_address);
+
+      if (released) {
+        released_count++;
+        released_size += size;
+      }
+    }
+  }
+
+  std::vector<uint32_t> preserved_physical_addresses;
+
+  for (uint32_t address : preserved_addresses) {
+    const BaseHeap* heap = LookupHeap(address);
+
+    if (heap && heap->heap_type() == HeapType::kGuestPhysical) {
+      preserved_physical_addresses.push_back(GetPhysicalAddress(address));
+    }
+  }
+
+  for (const auto& [base_address, size] : heaps_.physical.GetAllocations()) {
+    if (system_physical_allocations_.count(base_address) == 0 &&
+        !contains_any(preserved_physical_addresses, base_address, size)) {
+      heaps_.physical.Release(base_address);
+    }
+  }
+
+  XELOGI("Memory: Released {} title allocations ({} bytes)", released_count,
+         released_size);
+}
+
 void Memory::DumpMap() {
   XELOGE("==================================================================");
   XELOGE("Memory Dump");
@@ -783,6 +863,28 @@ void BaseHeap::Dispose() {
       page_number += page_entry.region_page_count;
     }
   }
+}
+
+std::vector<std::pair<uint32_t, uint32_t>> BaseHeap::GetAllocations() {
+  auto global_lock = global_critical_region_.Acquire();
+  std::vector<std::pair<uint32_t, uint32_t>> allocations;
+
+  for (uint32_t i = 0; i < uint32_t(page_table_.size()); ++i) {
+    const PageEntry& page = page_table_[i];
+
+    if (!page.state || page.base_address != i) {
+      continue;
+    }
+
+    allocations.emplace_back(heap_base_ + i * page_size_,
+                             page.region_page_count * page_size_);
+
+    if (page.region_page_count) {
+      i += page.region_page_count - 1;
+    }
+  }
+
+  return allocations;
 }
 
 void BaseHeap::DumpMap() {
@@ -1713,6 +1815,18 @@ bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
   }
 
   return BaseHeap::Release(base_address, out_region_size);
+}
+
+bool PhysicalHeap::ReleaseView(uint32_t base_address) {
+  auto global_lock = global_critical_region_.Acquire();
+
+  uint32_t region_size;
+  if (QuerySize(base_address, &region_size)) {
+    TriggerCallbacks(std::move(global_lock), base_address, region_size, true,
+                     true);
+  }
+
+  return BaseHeap::Release(base_address);
 }
 
 bool PhysicalHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,

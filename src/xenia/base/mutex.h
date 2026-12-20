@@ -27,6 +27,7 @@ namespace xe {
 class alignas(4096) xe_global_mutex {
   XE_MAYBE_UNUSED
   char detail[64];
+  std::atomic<uint32_t> waiters_{0};
 
  public:
   xe_global_mutex();
@@ -35,6 +36,7 @@ class alignas(4096) xe_global_mutex {
   void lock();
   void unlock();
   bool try_lock();
+  bool try_lock_uncontended();
 };
 using global_mutex_type = xe_global_mutex;
 
@@ -165,6 +167,9 @@ class global_critical_region {
   static inline global_unique_lock_type TryAcquire() {
     return global_unique_lock_type(mutex(), std::try_to_lock);
   }
+
+  // Like TryAcquire, but also fails while other threads wait for the lock.
+  static global_unique_lock_type TryAcquireUncontended();
 };
 
 }  // namespace xe

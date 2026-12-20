@@ -382,25 +382,34 @@ void XamLoaderLaunchTitle_entry(lpstring_t raw_name_ptr, dword_t flags) {
   auto& loader_data = xam->loader_data();
   loader_data.launch_flags = flags;
 
-  // Translate the launch path to a full path.
-  if (raw_name_ptr && !raw_name_ptr.value().empty()) {
+  // Launch the requested executable once this title has exited. Launch data
+  // set by the title is kept for the next one. Only a null name exits to the
+  // dashboard, an empty one relaunches the title's default executable.
+  if (raw_name_ptr) {
     loader_data.launch_path = xe::path_to_utf8(raw_name_ptr.value());
-    loader_data.launch_data_present = true;
-    xam->SaveLoaderData();
+    xam->ResolveNextTitlePath();
+    XELOGI("XamLoaderLaunchTitle: Launching {} ({})", loader_data.host_path,
+           loader_data.launch_path);
 
-    auto display_window = kernel_state()->emulator()->display_window();
-    auto imgui_drawer = kernel_state()->emulator()->imgui_drawer();
+    kernel_state()->emulator()->RequestTitleLaunch();
 
-    if (display_window && imgui_drawer) {
-      display_window->app_context().CallInUIThreadSynchronous([imgui_drawer]() {
-        xe::ui::ImGuiDialog::ShowMessageBox(
-            imgui_drawer, "Title was restarted",
-            "Title closed with new launch data. \nPlease restart Xenia. "
-            "Game will be loaded automatically.");
-      });
-    }
-  } else {
-    assert_always("Game requested exit to dashboard via XamLoaderLaunchTitle");
+    // This function does not return.
+    kernel_state()->TerminateTitle();
+    return;
+  }
+
+  const std::string title = "Title terminated";
+  const std::string message = "Game requested exit to dashboard.";
+  assert_always("Game requested exit to dashboard via XamLoaderLaunchTitle");
+
+  auto display_window = kernel_state()->emulator()->display_window();
+  auto imgui_drawer = kernel_state()->emulator()->imgui_drawer();
+
+  if (display_window && imgui_drawer) {
+    display_window->app_context().CallInUIThreadSynchronous(
+        [imgui_drawer, &title, &message]() {
+          xe::ui::ImGuiDialog::ShowMessageBox(imgui_drawer, title, message);
+        });
   }
 
   // This function does not return.

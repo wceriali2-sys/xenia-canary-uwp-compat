@@ -141,6 +141,8 @@ class CommandProcessor {
 
   void InitializeRingBuffer(uint32_t ptr, uint32_t size_log2);
   void EnableReadPointerWriteBack(uint32_t ptr, uint32_t block_size_log2);
+  void DisableReadPointerWriteBack() { read_ptr_writeback_ptr_ = 0; }
+  void ResetRingBuffer();
 
   void UpdateWritePointer(uint32_t value);
 
@@ -297,6 +299,7 @@ class CommandProcessor {
   std::filesystem::path trace_frame_path_;
 
   std::atomic<bool> worker_running_;
+  std::atomic<bool> abort_ring_buffer_ = false;
   kernel::object_ref<kernel::XHostThread> worker_thread_;
 
   std::queue<std::function<void()>> pending_fns_;

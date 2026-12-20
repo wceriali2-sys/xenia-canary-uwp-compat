@@ -42,6 +42,8 @@ class EntryTable {
   Entry* Get(uint32_t address);
   Entry::Status GetOrCreate(uint32_t address, Entry** out_entry);
   void Delete(uint32_t address);
+  // Lets addresses that failed to resolve be resolved again.
+  void DeleteFailed();
 
   std::vector<Function*> FindWithAddress(uint32_t address);
 

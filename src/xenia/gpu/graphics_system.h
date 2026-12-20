@@ -91,6 +91,7 @@ class GraphicsSystem {
 
   virtual void SetInterruptCallback(uint32_t callback, uint32_t user_data);
   void DispatchInterruptCallback(uint32_t source, uint32_t cpu);
+  void DetachTitle();
 
   virtual void ClearCaches();
 
@@ -138,8 +139,9 @@ class GraphicsSystem {
   ui::WindowedAppContext* app_context_ = nullptr;
   std::unique_ptr<ui::GraphicsProvider> provider_;
 
-  uint32_t interrupt_callback_ = 0;
-  uint32_t interrupt_callback_data_ = 0;
+  std::atomic<uint32_t> interrupt_callback_ = 0;
+  std::atomic<uint32_t> interrupt_callback_data_ = 0;
+  std::atomic<uint32_t> interrupt_dispatch_count_ = 0;
 
   std::atomic<bool> frame_limiter_worker_running_;
   kernel::object_ref<kernel::XHostThread> frame_limiter_worker_thread_;

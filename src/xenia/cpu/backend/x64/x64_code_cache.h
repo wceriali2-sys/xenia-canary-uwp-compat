@@ -58,10 +58,13 @@ class X64CodeCache : public CodeCache {
   // TODO(benvanik): padding/guards/etc
 
   bool has_indirection_table() { return indirection_table_base_ != nullptr; }
+  uintptr_t placed_code_end_address();
   void set_indirection_default(uint32_t default_value);
   void AddIndirection(uint32_t guest_address, uint32_t host_address);
 
   void CommitExecutableRange(uint32_t guest_low, uint32_t guest_high);
+  void MarkGuestCodeStart();
+  void ResetGuestCode() override;
 
   void PlaceHostCode(uint32_t guest_address, void* machine_code,
                      const EmitFunctionInfo& func_info,
@@ -112,6 +115,9 @@ class X64CodeCache : public CodeCache {
                          const EmitFunctionInfo& func_info,
                          void* code_execute_address,
                          UnwindReservation unwind_reservation) {}
+  // Record and roll back the unwind info of the guest code.
+  virtual void MarkGuestUnwindStart() {}
+  virtual void ResetGuestUnwind() {}
 
   std::filesystem::path file_name_;
   xe::memory::FileMappingHandle mapping_ =
@@ -143,6 +149,10 @@ class X64CodeCache : public CodeCache {
   // This can be used to bsearch on host PC to find the guest function.
   // The key is [start address | end address].
   std::vector<std::pair<uint64_t, GuestFunction*>> generated_code_map_;
+  bool guest_code_start_marked_ = false;
+  size_t guest_code_start_offset_ = 0;
+  size_t guest_code_start_map_size_ = 0;
+  std::vector<std::pair<uint32_t, uint32_t>> guest_executable_ranges_;
 };
 
 }  // namespace x64

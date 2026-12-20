@@ -9,6 +9,9 @@
 
 #include "xenia/kernel/xam/content_manager.h"
 
+#include <cstdio>
+#include <cstring>
+
 #include "third_party/fmt/include/fmt/format.h"
 #include "xenia/base/filesystem.h"
 #include "xenia/base/logging.h"
@@ -19,6 +22,7 @@
 #include "xenia/kernel/xfile.h"
 #include "xenia/kernel/xobject.h"
 #include "xenia/vfs/devices/host_path_device.h"
+#include "xenia/vfs/devices/xcontent_container_device.h"
 
 DECLARE_int32(license_mask);
 
@@ -43,11 +47,32 @@ ContentPackage::ContentPackage(KernelState* kernel_state,
   content_data_ = data;
 
   auto fs = kernel_state_->file_system();
-  auto device =
-      std::make_unique<vfs::HostPathDevice>(device_path_, package_path, false);
-  device->Initialize();
-  fs->RegisterDevice(std::move(device));
-  fs->RegisterSymbolicLink(root_name_ + ":", device_path_);
+  std::unique_ptr<vfs::Device> device;
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(package_path, ec)) {
+    auto stfs = vfs::XContentContainerDevice::CreateContentDevice(
+        device_path_, package_path);
+    if (stfs && stfs->Initialize()) {
+      const uint32_t stfs_license = stfs->license_mask();
+      if (stfs_license != 0) {
+        license_ = stfs_license;
+      }
+      device = std::move(stfs);
+    } else {
+      XELOGE("ContentPackage: Failed to initialize XContent container {}",
+             xe::path_to_utf8(package_path));
+    }
+  } else {
+    auto host_device = std::make_unique<vfs::HostPathDevice>(
+        device_path_, package_path, false);
+    if (host_device->Initialize()) {
+      device = std::move(host_device);
+    }
+  }
+  if (device) {
+    fs->RegisterDevice(std::move(device));
+    fs->RegisterSymbolicLink(root_name_ + ":", device_path_);
+  }
 }
 
 ContentPackage::~ContentPackage() {
@@ -216,8 +241,51 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(
     auto file_infos = xe::filesystem::ListFiles(package_root);
 
     for (const auto& file_info : file_infos) {
+      if (file_info.type == xe::filesystem::FileInfo::Type::kFile) {
+        const auto file_path = package_root / file_info.name;
+        FILE* header_file = xe::filesystem::OpenFile(file_path, "rb");
+        if (!header_file) {
+          continue;
+        }
+        auto header =
+            vfs::XContentContainerDevice::ReadContainerHeader(header_file);
+        fclose(header_file);
+        if (!header || !header->content_header.is_magic_valid()) {
+          continue;
+        }
+
+        XCONTENT_AGGREGATE_DATA content_data;
+        std::memset(&content_data, 0, sizeof(content_data));
+        content_data.device_id = device_id;
+        content_data.content_type = header->content_metadata.content_type;
+        content_data.title_id =
+            header->content_metadata.execution_info.title_id
+                ? static_cast<uint32_t>(
+                      header->content_metadata.execution_info.title_id)
+                : title_id;
+        content_data.xuid = xuid;
+        auto display_name =
+            header->content_metadata.display_name(XLanguage::kEnglish);
+        if (display_name.empty()) {
+          for (uint8_t i = 0; i < header->content_metadata.kNumLanguagesV2;
+               ++i) {
+            display_name = header->content_metadata.display_name(
+                static_cast<XLanguage>(i));
+            if (!display_name.empty()) {
+              break;
+            }
+          }
+        }
+        if (display_name.empty()) {
+          display_name = xe::path_to_utf16(file_info.name);
+        }
+        content_data.set_display_name(display_name);
+        content_data.set_file_name(xe::path_to_utf8(file_info.name));
+        result.emplace_back(std::move(content_data));
+        continue;
+      }
+
       if (file_info.type != xe::filesystem::FileInfo::Type::kDirectory) {
-        // Directories only.
         continue;
       }
 
@@ -531,6 +599,14 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
   delete package;
 
   return X_ERROR_SUCCESS;
+}
+
+void ContentManager::CloseTitleContent() {
+  auto global_lock = global_critical_region_.Acquire();
+  for (auto& [root_name, package] : open_packages_) {
+    delete package;
+  }
+  open_packages_.clear();
 }
 
 X_RESULT ContentManager::GetContentThumbnail(
